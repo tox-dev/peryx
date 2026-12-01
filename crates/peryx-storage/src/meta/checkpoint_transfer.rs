@@ -193,7 +193,7 @@ impl MetaStore {
             .ok_or_else(|| MetaError::CheckpointReferences("blob recovery has no checkpoint manifest".to_owned()))?;
         let table = txn.open_table(CHECKPOINT_BLOB)?;
         let mut references = table
-            .range::<&str>((bound((!after.is_empty()).then_some(after.as_str())), Unbounded))?
+            .range((bound((!after.is_empty()).then_some(after.as_str())), Unbounded))?
             .take(limit.get().saturating_add(1))
             .map(|entry| {
                 entry.map(|(digest, size)| DriverBlobReference {
@@ -329,7 +329,7 @@ impl MetaStore {
                 CheckpointCursor::Rows { after } => {
                     let mut stopped = None;
                     if let Some(table) = open_optional_table(&txn, CHECKPOINT_ROW)? {
-                        for entry in table.range::<&str>((bound(after.as_deref()), Unbounded))? {
+                        for entry in table.range((bound(after.as_deref()), Unbounded))? {
                             let (key, value) = entry?;
                             push_field(&mut bytes, ROW_TAG, key.value().as_bytes());
                             push_bytes(&mut bytes, value.value());
@@ -352,7 +352,7 @@ impl MetaStore {
                 CheckpointCursor::Revocations { after } => {
                     let mut stopped = None;
                     if let Some(table) = open_optional_table(&txn, CHECKPOINT_REVOCATION)? {
-                        for entry in table.range::<&str>((bound(after.as_deref()), Unbounded))? {
+                        for entry in table.range((bound(after.as_deref()), Unbounded))? {
                             let (digest, record) = entry?;
                             push_field(&mut bytes, REVOCATION_TAG, digest.value().as_bytes());
                             push_bytes(&mut bytes, record.value());
@@ -375,7 +375,7 @@ impl MetaStore {
                 CheckpointCursor::Blobs { after } => {
                     let mut stopped = None;
                     if let Some(table) = open_optional_table(&txn, CHECKPOINT_BLOB)? {
-                        for entry in table.range::<&str>((bound(after.as_deref()), Unbounded))? {
+                        for entry in table.range((bound(after.as_deref()), Unbounded))? {
                             let (sha256, size) = entry?;
                             push_field(&mut bytes, BLOB_TAG, sha256.value().as_bytes());
                             bytes.extend_from_slice(&size.value().to_le_bytes());
@@ -470,7 +470,7 @@ impl MetaStore {
     pub fn staged_checkpoint(&self) -> Result<Option<StagedCheckpoint>, MetaError> {
         let txn = self.db.begin_read()?;
         let header = open_optional_table(&txn, CHECKPOINT_STAGING_META)?
-            .and_then(|table| table.get(STAGED_MANIFEST_KEY).transpose())
+            .and_then(|table| table.get_owned(STAGED_MANIFEST_KEY).transpose())
             .transpose()?
             .map(|value| serde_json::from_slice::<StagedHeader>(value.value()))
             .transpose()?;

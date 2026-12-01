@@ -1,3 +1,4 @@
+use redb::ReadableTable as _;
 use std::collections::{BTreeSet, HashMap};
 
 use peryx_ha::ArtifactPlacement;

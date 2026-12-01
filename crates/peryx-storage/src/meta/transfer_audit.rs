@@ -2,6 +2,7 @@
 //! index so prefix scans preserve commit order and retries overwrite the same record.
 
 use peryx_ha::{TransferAudit, TransferAuditStore};
+use redb::ReadableTable as _;
 
 use super::{MetaError, MetaStore, TRANSFER_AUDIT, open_optional_table};
 

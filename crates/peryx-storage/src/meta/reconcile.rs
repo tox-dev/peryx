@@ -47,7 +47,7 @@ impl MetaStore {
             return Ok(ReconcilePage::default());
         };
         let entries = match cursor {
-            Some(after) => table.range::<&str>((Excluded(after), Unbounded))?,
+            Some(after) => table.range((Excluded(after), Unbounded))?,
             None => table.iter()?,
         };
         let mut page = ReconcilePage::default();

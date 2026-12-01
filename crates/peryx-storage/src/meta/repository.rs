@@ -366,7 +366,7 @@ impl MetaStore {
             .as_ref()
             .map_or_else(
                 || table.iter(),
-                |cursor| table.range::<&str>((Excluded(cursor.as_str()), Unbounded)),
+                |cursor| table.range((Excluded(cursor.as_str()), Unbounded)),
             )
             .map_err(MetaError::from)?;
         let mut records = Vec::with_capacity(query.limit + 1);

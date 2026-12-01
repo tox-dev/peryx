@@ -821,11 +821,7 @@ impl DriverTxn<'_> {
         let start = cursor
             .filter(|cursor| *cursor >= prefix)
             .map_or_else(|| Bound::Included(prefix), Bound::Excluded);
-        for entry in self
-            .table
-            .range::<&str>((start, Bound::Unbounded))
-            .map_err(MetaError::from)?
-        {
+        for entry in self.table.range((start, Bound::Unbounded)).map_err(MetaError::from)? {
             let (key, value) = entry.map_err(MetaError::from)?;
             if !key.value().starts_with(prefix) {
                 break;

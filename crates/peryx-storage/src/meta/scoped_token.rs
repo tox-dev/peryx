@@ -241,7 +241,7 @@ impl MetaStore {
             .as_ref()
             .map(|cursor| reach_index_key(&query.reach, cursor));
         let bound = start.as_deref().map_or(Included(prefix.as_str()), Excluded);
-        let entries = reach_index.range::<&str>((bound, Unbounded)).map_err(MetaError::from)?;
+        let entries = reach_index.range((bound, Unbounded)).map_err(MetaError::from)?;
         let mut records = Vec::with_capacity(query.limit + 1);
         for entry in entries {
             let (key, value) = entry.map_err(MetaError::from)?;

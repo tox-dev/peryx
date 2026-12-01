@@ -389,7 +389,7 @@ impl MetaStore {
         let txn = self.db.begin_read()?;
         let table = txn.open_table(JOB_RUN)?;
         let entries = match cursor {
-            Some(cursor) => table.range::<&str>((Unbounded, Excluded(cursor)))?,
+            Some(cursor) => table.range((Unbounded, Excluded(cursor)))?,
             None => table.iter()?,
         };
         let mut runs = Vec::with_capacity(limit);

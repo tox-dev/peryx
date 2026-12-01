@@ -383,7 +383,7 @@ fn collect_bytes(
 ) -> Result<Vec<MetadataRecord>, MetaError> {
     let table = txn.open_table(definition)?;
     let mut records = Vec::with_capacity(BATCH_SIZE);
-    for entry in table.range::<&str>((cursor.map_or(Bound::Unbounded, Bound::Excluded), Bound::Unbounded))? {
+    for entry in table.range((cursor.map_or(Bound::Unbounded, Bound::Excluded), Bound::Unbounded))? {
         let (key, value) = entry?;
         if created_keys.is_some_and(|created_keys| created_keys.contains(key.value())) {
             continue;
@@ -407,7 +407,7 @@ fn collect_text(
 ) -> Result<Vec<MetadataRecord>, MetaError> {
     let table = txn.open_table(definition)?;
     let mut records = Vec::with_capacity(BATCH_SIZE);
-    for entry in table.range::<&str>((cursor.map_or(Bound::Unbounded, Bound::Excluded), Bound::Unbounded))? {
+    for entry in table.range((cursor.map_or(Bound::Unbounded, Bound::Excluded), Bound::Unbounded))? {
         let (key, value) = entry?;
         if created_keys.is_some_and(|created_keys| created_keys.contains(key.value())) {
             continue;

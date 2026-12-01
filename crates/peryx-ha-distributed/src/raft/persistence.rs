@@ -123,7 +123,7 @@ impl RaftLogStore {
         let txn = self.db.begin_read()?;
         let table = txn.open_table(RAFT_LOG)?;
         let mut entries = Vec::new();
-        for entry in table.range::<u64>((range.start_bound().cloned(), range.end_bound().cloned()))? {
+        for entry in table.range((range.start_bound().cloned(), range.end_bound().cloned()))? {
             let (index, payload) = entry?;
             entries.push(StoredEntry {
                 index: index.value(),
@@ -159,7 +159,7 @@ impl RaftLogStore {
         {
             let mut table = txn.open_table(RAFT_LOG)?;
             let mut doomed = Vec::new();
-            for entry in table.range::<u64>(bounds)? {
+            for entry in table.range(bounds)? {
                 doomed.push(entry?.0.value());
             }
             for index in doomed {
