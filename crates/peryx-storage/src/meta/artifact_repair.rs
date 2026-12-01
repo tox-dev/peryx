@@ -205,7 +205,7 @@ impl MetaStore {
         };
         let revisions = open_optional_table(&txn, ARTIFACT_PLACEMENT_REVISION)?;
         let guards = open_optional_table(&txn, BLOB_RECLAIM_GUARD)?;
-        let entries = placements.range::<&str>((cursor.map_or(Unbounded, Excluded), Unbounded))?;
+        let entries = placements.range((cursor.map_or(Unbounded, Excluded), Unbounded))?;
         let mut rows: Vec<(String, ArtifactRepairObservation)> = Vec::with_capacity(limit.get());
         let mut next_cursor = None;
         for entry in entries {

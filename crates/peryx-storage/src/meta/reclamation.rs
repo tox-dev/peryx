@@ -118,7 +118,7 @@ impl ReclamationStore for MetaStore {
             return Ok(ReclamationTombstonePage::default());
         };
         let entries = match cursor {
-            Some(after) => table.range::<&str>((Excluded(after), Unbounded))?,
+            Some(after) => table.range((Excluded(after), Unbounded))?,
             None => table.iter()?,
         };
         let mut page = ReclamationTombstonePage::default();
@@ -166,7 +166,7 @@ where
     let low = format!("{canonical}\0");
     let high = format!("{canonical}\u{1}");
     let mut placements = Vec::new();
-    for entry in table.range::<&str>((Included(low.as_str()), Excluded(high.as_str())))? {
+    for entry in table.range((Included(low.as_str()), Excluded(high.as_str())))? {
         let (_, value) = entry?;
         placements.push(serde_json::from_slice(value.value())?);
     }

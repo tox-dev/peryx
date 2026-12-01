@@ -455,7 +455,7 @@ fn status_page(
         .as_ref()
         .map_or(Included(prefix), |start| Excluded(start.as_str()));
     let mut records = Vec::with_capacity(limit + 1);
-    for entry in index.range::<&str>((lower, Unbounded)).map_err(MetaError::from)? {
+    for entry in index.range((lower, Unbounded)).map_err(MetaError::from)? {
         let (key, _) = entry.map_err(MetaError::from)?;
         let Some(digest) = key.value().strip_prefix(prefix) else {
             break;
@@ -479,10 +479,7 @@ fn digest_page(
     limit: usize,
 ) -> Result<Vec<DigestRevocation>, DigestRevocationQueryError> {
     let entries = cursor
-        .map_or_else(
-            || table.iter(),
-            |cursor| table.range::<&str>((Excluded(cursor), Unbounded)),
-        )
+        .map_or_else(|| table.iter(), |cursor| table.range((Excluded(cursor), Unbounded)))
         .map_err(MetaError::from)?;
     let mut records = Vec::with_capacity(limit + 1);
     for entry in entries {

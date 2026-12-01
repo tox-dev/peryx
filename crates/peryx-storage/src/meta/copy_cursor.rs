@@ -2,6 +2,7 @@
 //! scan stopped and the next pass resumes there instead of replanning the whole index every run.
 
 use super::{BLOB_COPY_CURSOR, MetaError, MetaStore, open_optional_table};
+use redb::ReadableTable as _;
 
 impl MetaStore {
     /// Returns `None` when the datacenter's next pass starts at the first placement.

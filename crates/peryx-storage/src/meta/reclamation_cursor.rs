@@ -3,6 +3,7 @@
 //! first row and reselecting the same slice forever.
 
 use super::{MetaError, MetaStore, RECLAMATION_CURSOR, open_optional_table};
+use redb::ReadableTable as _;
 
 /// The two scans a pass advances independently: selection walks blob digests, finalization walks
 /// tombstones, and neither may drag the other back to its own position.

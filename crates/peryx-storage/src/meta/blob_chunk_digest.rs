@@ -2,6 +2,7 @@
 //! forward each chunk. Missing entries require whole-blob staging; entries do not identify placements.
 
 use peryx_identity::ArtifactDigest;
+use redb::ReadableTable as _;
 
 use super::{BLOB_CHUNK_DIGEST, MetaError, MetaStore, open_optional_table};
 use crate::blob::ChunkedDigest;

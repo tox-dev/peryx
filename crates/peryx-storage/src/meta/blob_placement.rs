@@ -37,7 +37,7 @@ impl MetaStore {
         };
         let (low, high) = digest_bounds(digest);
         let mut records = Vec::new();
-        for entry in table.range::<&str>((Included(low.as_str()), Excluded(high.as_str())))? {
+        for entry in table.range((Included(low.as_str()), Excluded(high.as_str())))? {
             let (_, value) = entry?;
             records.push(serde_json::from_slice(value.value())?);
         }
@@ -58,7 +58,7 @@ impl MetaStore {
             Err(error) => return Err(error.into()),
         };
         let entries = match cursor {
-            Some(after) => table.range::<&str>((Excluded(after), Unbounded))?,
+            Some(after) => table.range((Excluded(after), Unbounded))?,
             None => table.iter()?,
         };
         let mut page = BlobPlacementPage::default();
@@ -90,7 +90,7 @@ impl MetaStore {
         };
         let resume = cursor.map(|digest| format!("{digest}\u{1}"));
         let entries = match resume.as_deref() {
-            Some(after) => table.range::<&str>((Included(after), Unbounded))?,
+            Some(after) => table.range((Included(after), Unbounded))?,
             None => table.iter()?,
         };
         let mut page = BlobPlacementGroupPage::default();
@@ -205,7 +205,5 @@ fn placement_count(
     digest: &ArtifactDigest,
 ) -> Result<usize, MetaError> {
     let (low, high) = digest_bounds(digest);
-    Ok(table
-        .range::<&str>((Included(low.as_str()), Excluded(high.as_str())))?
-        .count())
+    Ok(table.range((Included(low.as_str()), Excluded(high.as_str())))?.count())
 }

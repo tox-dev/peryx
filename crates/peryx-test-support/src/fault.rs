@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
+use redb::BackendError;
 use redb::backends::InMemoryBackend;
 
 /// Hand-written to avoid uncovered macro-generated branches.
@@ -27,25 +28,25 @@ pub struct ReadGateBackend {
 }
 
 impl redb::StorageBackend for ReadGateBackend {
-    fn len(&self) -> io::Result<u64> {
+    fn len(&self) -> Result<u64, BackendError> {
         self.inner.len()
     }
 
-    fn read(&self, offset: u64, out: &mut [u8]) -> io::Result<()> {
+    fn read(&self, offset: u64, out: &mut [u8]) -> Result<(), BackendError> {
         self.inner.read(offset, out)?;
         self.gate.wait();
         Ok(())
     }
 
-    fn set_len(&self, len: u64) -> io::Result<()> {
+    fn set_len(&self, len: u64) -> Result<(), BackendError> {
         self.inner.set_len(len)
     }
 
-    fn sync_data(&self) -> io::Result<()> {
+    fn sync_data(&self) -> Result<(), BackendError> {
         self.inner.sync_data()
     }
 
-    fn write(&self, offset: u64, data: &[u8]) -> io::Result<()> {
+    fn write(&self, offset: u64, data: &[u8]) -> Result<(), BackendError> {
         self.inner.write(offset, data)
     }
 }
@@ -129,23 +130,23 @@ impl Drop for ReadRelease {
 }
 
 impl redb::StorageBackend for FaultBackend {
-    fn len(&self) -> io::Result<u64> {
+    fn len(&self) -> Result<u64, BackendError> {
         self.fault.pass().and_then(|()| self.inner.len())
     }
 
-    fn read(&self, offset: u64, out: &mut [u8]) -> io::Result<()> {
+    fn read(&self, offset: u64, out: &mut [u8]) -> Result<(), BackendError> {
         self.fault.pass().and_then(|()| self.inner.read(offset, out))
     }
 
-    fn set_len(&self, len: u64) -> io::Result<()> {
+    fn set_len(&self, len: u64) -> Result<(), BackendError> {
         self.fault.pass().and_then(|()| self.inner.set_len(len))
     }
 
-    fn sync_data(&self) -> io::Result<()> {
+    fn sync_data(&self) -> Result<(), BackendError> {
         self.fault.pass().and_then(|()| self.inner.sync_data())
     }
 
-    fn write(&self, offset: u64, data: &[u8]) -> io::Result<()> {
+    fn write(&self, offset: u64, data: &[u8]) -> Result<(), BackendError> {
         self.fault.pass().and_then(|()| self.inner.write(offset, data))
     }
 }
@@ -193,7 +194,7 @@ impl Fault {
         self.remaining.store(after, Ordering::SeqCst);
     }
 
-    fn pass(&self) -> io::Result<()> {
+    fn pass(&self) -> Result<(), BackendError> {
         let previous = self
             .remaining
             .try_update(Ordering::SeqCst, Ordering::SeqCst, |remaining| match remaining {
@@ -206,7 +207,7 @@ impl Fault {
             .unwrap_or_else(|state| state);
         if matches!(previous, 0 | Self::ONCE | Self::INJECTED) {
             self.triggered.store(true, Ordering::SeqCst);
-            Err(io::Error::other("injected storage failure"))
+            Err(io::Error::other("injected storage failure").into())
         } else {
             Ok(())
         }

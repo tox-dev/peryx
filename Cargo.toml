@@ -65,7 +65,7 @@ tempfile = "3.27"
 atomicwrites = "0.4.2"
 testcontainers = { version = "0.28", features = ["http_wait"] }
 mimalloc = "0.1.52"
-redb = "4.3"
+redb = "5.0"
 openraft = { version = "0.10.1", default-features = false, features = ["serde", "tokio-rt", "type-alias"] }
 openraft-legacy = { version = "0.10.1", features = ["serde"] }
 tokio = "1.53"
@@ -99,7 +99,7 @@ argon2 = { version = "0.6", default-features = false, features = ["alloc", "pass
 jsonwebtoken = { version = "12", default-features = false, features = ["aws_lc_rs"] }
 url = "2.5.8"
 wiremock = "0.6"
-rstest = "0.28"
+rstest = "0.29"
 clap = { version = "4.6", features = ["derive", "env", "wrap_help"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"

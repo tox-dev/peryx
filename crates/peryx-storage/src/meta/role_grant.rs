@@ -274,7 +274,7 @@ impl MetaStore {
         let mut has_overflow = false;
         match txn.open_table(table) {
             Ok(table) => {
-                for entry in table.range::<&str>((start, end)).map_err(MetaError::from)? {
+                for entry in table.range((start, end)).map_err(MetaError::from)? {
                     let (key, value) = entry.map_err(MetaError::from)?;
                     let key = key.value().to_owned();
                     if page.len() == query.limit {
