@@ -8,10 +8,10 @@ use bytes::Bytes;
 use openraft::async_runtime::WatchReceiver as _;
 use openraft::errors::{ClientWriteError, Fatal, ForwardReason, InitializeError, RaftError};
 use openraft::network::{NetSnapshot, RaftNetworkFactory};
-use openraft::raft::{AppendEntriesRequest, AppendEntriesResponse, VoteRequest};
+use openraft::raft::{AppendEntriesRequest, VoteRequest};
 use openraft::storage::RaftLogStorage;
 use openraft::{ConfigError, ReadPolicy};
-use openraft_legacy::network_v1::{ChunkedSnapshotReceiver as _, InstallSnapshotRequest};
+use openraft_legacy::network_v1::{AppendEntriesResponse, ChunkedSnapshotReceiver as _, InstallSnapshotRequest};
 use serde::Serialize;
 
 use crate::ownership::OwnershipCommand;
@@ -47,6 +47,9 @@ impl RaftNode {
     /// # Errors
     /// [`StartError::Config`] when the tuning is invalid, or [`StartError::Fatal`] when `OpenRaft`
     /// cannot build the node.
+    ///
+    /// # Panics
+    /// Panics if `OpenRaft` rejects its own default channel sizes.
     pub async fn start<LS, N>(
         id: NodeId,
         config: RaftConfig,
@@ -63,7 +66,11 @@ impl RaftNode {
         let config = std::sync::Arc::new(config.into_openraft(cluster_name)?);
         let raft = Raft::new(id, config, network, log_store, state_machine.clone())
             .await
-            .map_err(|error| StartError::Fatal(Box::new(error)))?;
+            .map_err(|error| {
+                StartError::Fatal(Box::new(
+                    error.into_fatal().expect("default channel sizes are in range"),
+                ))
+            })?;
         Ok(Self { raft, state_machine })
     }
 

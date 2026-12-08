@@ -416,9 +416,10 @@ mod adapter {
     use axum::body::Bytes;
     use openraft::errors::{Fatal, RPCError, RaftError, RemoteError, Timeout};
     use openraft::network::{RPCOption, RPCTypes, RaftNetworkFactory};
-    use openraft::raft::{AppendEntriesRequest, AppendEntriesResponse, VoteRequest, VoteResponse};
+    use openraft::raft::{AppendEntriesRequest, VoteRequest, VoteResponse};
     use openraft_legacy::network_v1::{
-        InstallSnapshotError, InstallSnapshotRequest, InstallSnapshotResponse, RaftNetwork, SnapshotMeta,
+        AppendEntriesResponse, InstallSnapshotError, InstallSnapshotRequest, InstallSnapshotResponse, RaftNetwork,
+        SnapshotMeta,
     };
     use serde::Serialize;
 
