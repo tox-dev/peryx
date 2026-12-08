@@ -986,7 +986,10 @@ fn prepared_acme(
         .cache(rustls_acme::caches::DirCache::new(acme.cache_dir.clone()))
         .directory(acme_directory(acme.staging))
         .state();
-    let acceptor = state.axum_acceptor(state.default_rustls_config());
+    let acceptor = AcmeAcceptor {
+        challenge: state.challenge_rustls_config(),
+        serving: state.default_rustls_config(),
+    };
     let handle = axum_server::Handle::new();
     let server = axum_server::from_tcp(listener)?
         .acceptor(acceptor)
@@ -1005,6 +1008,42 @@ fn prepared_acme(
         )
         .await
     }))
+}
+
+// rustls-acme 0.15's own acceptor implements axum-server 0.8's Accept trait; go back to `axum_acceptor` once a
+// release carries https://github.com/FlorianUekermann/rustls-acme/pull/103. The 10 s handshake timeout matches the one
+// axum-server gives the static-certificate listener.
+#[derive(Clone)]
+struct AcmeAcceptor {
+    challenge: Arc<rustls::ServerConfig>,
+    serving: Arc<rustls::ServerConfig>,
+}
+
+impl<I, S> axum_server::accept::Accept<I, S> for AcmeAcceptor
+where
+    I: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+    S: Send + 'static,
+{
+    type Stream = tokio_rustls::server::TlsStream<I>;
+    type Service = S;
+    type Future = Pin<Box<dyn Future<Output = std::io::Result<(Self::Stream, S)>> + Send>>;
+
+    fn accept(&self, stream: I, service: S) -> Self::Future {
+        let acceptor = self.clone();
+        let handshake = async move {
+            let handshake = tokio_rustls::LazyConfigAcceptor::new(rustls::server::Acceptor::default(), stream).await?;
+            if rustls_acme::is_tls_alpn_challenge(&handshake.client_hello()) {
+                handshake.into_stream(acceptor.challenge).await?;
+                return Err(std::io::Error::other("TLS-ALPN-01 validation request"));
+            }
+            Ok((handshake.into_stream(acceptor.serving).await?, service))
+        };
+        Box::pin(async move {
+            tokio::time::timeout(Duration::from_secs(10), handshake)
+                .await
+                .unwrap_or_else(|_| Err(std::io::ErrorKind::TimedOut.into()))
+        })
+    }
 }
 
 const fn acme_directory(staging: bool) -> &'static str {

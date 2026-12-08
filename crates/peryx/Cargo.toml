@@ -62,6 +62,7 @@ axum.workspace = true
 axum-server.workspace = true
 rustls-acme.workspace = true
 rustls.workspace = true
+tokio-rustls.workspace = true
 futures-util.workspace = true
 ipnet.workspace = true
 mimalloc.workspace = true
