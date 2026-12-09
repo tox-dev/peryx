@@ -1011,8 +1011,8 @@ fn prepared_acme(
 }
 
 // rustls-acme 0.15's own acceptor implements axum-server 0.8's Accept trait; go back to `axum_acceptor` once a
-// release carries https://github.com/FlorianUekermann/rustls-acme/pull/103. The 10 s handshake timeout matches the one
-// axum-server gives the static-certificate listener.
+// release carries https://github.com/FlorianUekermann/rustls-acme/pull/103, keeping the 10 s handshake timeout that
+// axum-server gives the static-certificate listener and `axum_acceptor` lacks.
 #[derive(Clone)]
 struct AcmeAcceptor {
     challenge: Arc<rustls::ServerConfig>,
