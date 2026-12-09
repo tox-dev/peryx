@@ -4,5 +4,5 @@ default: patch
 
 # Time out stalled TLS handshakes on the ACME listener
 
-The ACME listener now drops a client that hasn't finished its TLS handshake within 10 seconds, matching the
-static-certificate listener, so idle connections no longer hold a task and a file descriptor indefinitely.
+The `[acme]` listener now closes a connection whose TLS handshake hasn't finished within 10 seconds, the same limit the
+`[tls]` listener applies.
