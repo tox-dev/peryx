@@ -1047,12 +1047,26 @@ async fn test_acme_acceptor_rejects_a_non_tls_client() {
     assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
 }
 
+#[rstest]
+#[case::before_the_hello(false)]
+#[case::after_the_hello(true)]
 #[tokio::test(start_paused = true)]
-async fn test_acme_acceptor_times_out_a_silent_client() {
+async fn test_acme_acceptor_times_out_a_silent_client(#[case] sends_hello: bool) {
     use axum_server::accept::Accept as _;
+    use tokio::io::AsyncWriteExt as _;
 
     let (acceptor, _) = acme_acceptor();
-    let (server_side, _client_side) = tokio::io::duplex(1024);
+    let (server_side, mut client_side) = tokio::io::duplex(16 * 1024);
+    if sends_hello {
+        let config = rustls::ClientConfig::builder()
+            .with_root_certificates(rustls::RootCertStore::empty())
+            .with_no_client_auth();
+        let server_name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
+        let mut client = rustls::ClientConnection::new(Arc::new(config), server_name).unwrap();
+        let mut hello = Vec::new();
+        client.write_tls(&mut hello).unwrap();
+        client_side.write_all(&hello).await.unwrap();
+    }
     let started = tokio::time::Instant::now();
 
     let error = tokio::time::timeout(Duration::from_secs(11), acceptor.accept(server_side, ()))
