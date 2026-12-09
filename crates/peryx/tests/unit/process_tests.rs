@@ -1047,6 +1047,7 @@ async fn test_acme_acceptor_rejects_a_non_tls_client() {
     assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
 }
 
+// paused-clock-safe: the client is an in-memory duplex stream, so no socket work is outstanding
 #[rstest]
 #[case::before_the_hello(false)]
 #[case::after_the_hello(true)]
