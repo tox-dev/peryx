@@ -974,6 +974,114 @@ async fn test_acme_supervision_stops_server_after_shutdown() {
     .unwrap();
 }
 
+fn acme_acceptor() -> (AcmeAcceptor, rustls::pki_types::CertificateDer<'static>) {
+    install_rustls_provider();
+    let key = rcgen::KeyPair::generate().unwrap();
+    let certificate = rcgen::CertificateParams::new(vec!["localhost".to_owned()])
+        .unwrap()
+        .self_signed(&key)
+        .unwrap();
+    let server_config = |protocol: &[u8]| {
+        let mut config = rustls::ServerConfig::builder()
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![certificate.der().clone()],
+                rustls::pki_types::PrivatePkcs8KeyDer::from(key.serialize_der()).into(),
+            )
+            .unwrap();
+        config.alpn_protocols = vec![protocol.to_vec()];
+        Arc::new(config)
+    };
+    let acceptor = AcmeAcceptor {
+        challenge: server_config(b"acme-tls/1"),
+        serving: server_config(b"http/1.1"),
+    };
+    (acceptor, certificate.der().clone())
+}
+
+#[rstest]
+#[case::serving(b"http/1.1", Ok("http/1.1"))]
+#[case::challenge(b"acme-tls/1", Err("TLS-ALPN-01 validation request"))]
+// Production serves without ALPN; the test advertises one so a swapped config fails visibly.
+#[case::unknown_protocol(b"h2", Err("peer doesn't support any known protocol"))]
+#[tokio::test]
+async fn test_acme_acceptor_routes_the_handshake_by_protocol(
+    #[case] protocol: &[u8],
+    #[case] expected: Result<&str, &str>,
+) {
+    use axum_server::accept::Accept as _;
+
+    let (acceptor, certificate) = acme_acceptor();
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(certificate).unwrap();
+    let mut client = rustls::ClientConfig::builder()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    client.alpn_protocols = vec![protocol.to_vec()];
+    let (server_side, client_side) = tokio::io::duplex(16 * 1024);
+    let server_name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
+    let connect = tokio_rustls::TlsConnector::from(Arc::new(client)).connect(server_name, client_side);
+
+    let (accepted, _) = tokio::join!(acceptor.accept(server_side, "service"), connect);
+
+    let negotiated = accepted
+        .map(|(stream, service)| (stream.get_ref().1.alpn_protocol().map(<[u8]>::to_vec), service))
+        .map_err(|error| error.to_string());
+    let expected = expected
+        .map(|protocol| (Some(protocol.as_bytes().to_vec()), "service"))
+        .map_err(str::to_owned);
+    assert_eq!(negotiated, expected);
+}
+
+#[tokio::test]
+async fn test_acme_acceptor_rejects_a_non_tls_client() {
+    use axum_server::accept::Accept as _;
+    use tokio::io::AsyncWriteExt as _;
+
+    let (acceptor, _) = acme_acceptor();
+    let (server_side, mut client_side) = tokio::io::duplex(1024);
+    client_side.write_all(b"GET / HTTP/1.1\r\n\r\n").await.unwrap();
+
+    let error = acceptor.accept(server_side, ()).await.err().unwrap();
+
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+}
+
+// paused-clock-safe: the client is an in-memory duplex stream, so no socket work is outstanding
+#[rstest]
+#[case::before_the_hello(false)]
+#[case::after_the_hello(true)]
+#[tokio::test(start_paused = true)]
+async fn test_acme_acceptor_times_out_a_silent_client(#[case] sends_hello: bool) {
+    use axum_server::accept::Accept as _;
+    use tokio::io::AsyncWriteExt as _;
+
+    let (acceptor, _) = acme_acceptor();
+    let (server_side, mut client_side) = tokio::io::duplex(16 * 1024);
+    if sends_hello {
+        let config = rustls::ClientConfig::builder()
+            .with_root_certificates(rustls::RootCertStore::empty())
+            .with_no_client_auth();
+        let server_name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
+        let mut client = rustls::ClientConnection::new(Arc::new(config), server_name).unwrap();
+        let mut hello = Vec::new();
+        client.write_tls(&mut hello).unwrap();
+        client_side.write_all(&hello).await.unwrap();
+    }
+    let started = tokio::time::Instant::now();
+
+    let error = tokio::time::timeout(Duration::from_secs(11), acceptor.accept(server_side, ()))
+        .await
+        .unwrap()
+        .err()
+        .unwrap();
+
+    assert_eq!(
+        (error.kind(), started.elapsed()),
+        (std::io::ErrorKind::TimedOut, Duration::from_secs(10))
+    );
+}
+
 #[tokio::test]
 async fn test_prepared_acme_stops_on_cancellation() {
     let directory = tempfile::tempdir().unwrap();
