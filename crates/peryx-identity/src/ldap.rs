@@ -591,7 +591,10 @@ fn tls_config(custom_ca_pem: Option<&[u8]>) -> Result<ClientConfig, LdapProvider
             roots.add(certificate).map_err(|_| LdapProviderBuildError::InvalidCa)?;
         }
     }
-    Ok(ClientConfig::builder()
+    let provider = rustls::crypto::CryptoProvider::get_default().expect("a TLS provider is installed");
+    Ok(ClientConfig::builder_with_provider(Arc::clone(provider))
+        .with_safe_default_protocol_versions()
+        .expect("the TLS provider supports the default protocol versions")
         .with_root_certificates(roots)
         .with_no_client_auth())
 }
