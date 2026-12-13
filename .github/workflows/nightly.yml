@@ -8,7 +8,7 @@ permissions:
   contents: read
 env:
   # mise-action hashes the sorted tool arguments into its cache key.
-  # https://github.com/jdx/mise-action/blob/c2a87611a18de5b3828c5652fe268e992400cb5c/src/index.ts#L1273-L1321
+  # https://github.com/jdx/mise-action/blob/3277a0f272901982804abc53abd93520db809be4/src/index.ts#L1812-L1868
   MUTATION_TOOLS: >-
     just jq uv cargo:cargo-mutants github:nextest-rs/nextest github:Shopify/toxiproxy
 concurrency:

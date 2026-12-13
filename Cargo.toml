@@ -66,15 +66,15 @@ atomicwrites = "0.4.2"
 testcontainers = { version = "0.28", features = ["http_wait"] }
 mimalloc = "0.1.52"
 redb = "5.0"
-openraft = { version = "0.10.1", default-features = false, features = ["serde", "tokio-rt", "type-alias"] }
-openraft-legacy = { version = "0.10.1", features = ["serde"] }
+openraft = { version = "0.10.2", default-features = false, features = ["serde", "tokio-rt", "type-alias"] }
+openraft-legacy = { version = "0.10.2", features = ["serde"] }
 tokio = "1.53"
 reqwest = { version = "0.13.5", default-features = false }
 aws-lc-rs = "1.18"
 rustls = { version = "0.23.45", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12", "logging"] }
 axum-server = { version = "0.9.2", default-features = false, features = ["tls-rustls-no-provider"] }
 rustls-acme = { version = "0.15", default-features = false, features = ["aws-lc-rs", "tls12", "webpki-roots"] }
-tokio-rustls = { version = "0.26", default-features = false }
+tokio-rustls = { version = "0.26.2", default-features = false }
 aws-config = { version = "1.13", default-features = false, features = ["behavior-version-latest", "default-https-client", "rt-tokio"] }
 aws-sdk-s3 = { version = "1.153", default-features = false, features = ["behavior-version-latest", "default-https-client", "http-1x", "rt-tokio"] }
 aws-smithy-http-client = { version = "1.5.1", default-features = false, features = ["test-util"] }
