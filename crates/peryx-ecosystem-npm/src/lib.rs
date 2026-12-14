@@ -12,6 +12,7 @@ mod cache;
 mod commit;
 mod package;
 mod protocol;
+mod search;
 mod store;
 
 pub const ECOSYSTEM: Ecosystem = Ecosystem::new("npm");
@@ -25,12 +26,12 @@ pub fn registration() -> PluginRegistration {
         config: &Npm,
         runtime: &Npm,
         distributed_runtime: Some(&Npm),
-        rate_limit_principal: None,
+        rate_limit_principal: Some(&Npm),
         client_discovery: Some(&Npm),
         openapi: &Npm,
         auth: None,
         browse: None,
-        snippets: None,
+        snippets: Some(&Npm),
         metadata_migration: None,
         operator_jobs: &[],
         priority: 2,
@@ -96,7 +97,7 @@ impl EcosystemRuntime for Npm {
         context: &mut RuntimeInstallContext<'_>,
         _: &[(&str, &CompiledEcosystemSettings)],
     ) -> Result<(), String> {
-        context.register_protocol(self.driver(), peryx_search::default_indexer());
+        context.register_protocol(self.driver(), Arc::new(Self));
         context.register_lexicon(
             ECOSYSTEM,
             &Lexicon {
@@ -156,5 +157,27 @@ impl ClientDiscovery for Npm {
         peryx_core::url_encoding::push_path(&mut path, route);
         path.push('/');
         path
+    }
+}
+
+impl peryx_driver::serving::EcosystemSnippet for Npm {
+    fn text(
+        &self,
+        base: &peryx_driver::discovery::BaseUrl,
+        route: &str,
+        uploads: bool,
+        format: &str,
+    ) -> Result<Option<String>, String> {
+        if format != "npmrc" {
+            return Ok(None);
+        }
+        let url = base.join(&self.client_endpoint(route));
+        let mut snippet = format!("registry={url}\n");
+        if uploads {
+            let (_, path) = url.split_once(':').expect("absolute registry URL");
+            snippet.push_str(path);
+            snippet.push_str(":_authToken=${NPM_TOKEN}\n");
+        }
+        Ok(Some(snippet))
     }
 }

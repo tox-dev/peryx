@@ -333,6 +333,7 @@ async fn revocation_blocks_an_existing_tarball() {
         )
         .unwrap();
     request(&router, "GET", url, "", StatusCode::FORBIDDEN).await;
+    assert_eq!(get_json(&router, "/local/-/v1/search?text=pkg").await["total"], 0);
 }
 
 #[tokio::test]
@@ -1017,4 +1018,144 @@ async fn missing_blob_cannot_be_served_from_metadata_alone() {
     .await;
     assert!(state.serving.blobs.delete(&Digest::of(b"contents")).await.unwrap());
     request(&router, "GET", "/local/pkg/-/pkg-1.0.0.tgz", "", StatusCode::NOT_FOUND).await;
+}
+
+async fn get_json(router: &Router, path: &str) -> Value {
+    serde_json::from_slice(&request(router, "GET", path, "", StatusCode::OK).await).unwrap()
+}
+
+#[tokio::test]
+async fn search_follows_hosted_precedence_and_protection() {
+    let dir = tempfile::tempdir().unwrap();
+    let upstream = MockServer::start().await;
+    let router = registry(&dir, &upstream.uri(), false);
+    for name in ["internal", "external", "broken"] {
+        let mut doc = package(name, "2.0.0", "https://example.test/file");
+        if name == "broken" {
+            doc["dist-tags"]["latest"] = json!("missing");
+        }
+        Mock::given(path(format!("/{name}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(doc))
+            .expect(1)
+            .mount(&upstream)
+            .await;
+        request(&router, "GET", &format!("/remote/{name}"), "", StatusCode::OK).await;
+    }
+    let search = "/team/npm/-/v1/search?text=external&size=1&from=0&quality=0";
+    assert_eq!(
+        get_json(&router, search).await["objects"][0]["package"]["version"],
+        "2.0.0"
+    );
+    assert_eq!(get_json(&router, "/team/npm/-/v1/search").await["total"], 1);
+    let global = "/team/npm/+search?q=external";
+    assert_eq!(get_json(&router, global).await["results"][0]["type"], "cached");
+    let mut doc = publish("external", "1.0.0");
+    doc["versions"]["1.0.0"]["description"] = json!("Private library");
+    request(&router, "PUT", "/local/external", &doc.to_string(), StatusCode::CREATED).await;
+    let found = get_json(&router, "/team/npm/-/v1/search?text=private+Library").await;
+    assert_eq!(
+        found["objects"][0]["package"],
+        json!({"name":"external","version":"1.0.0","description":"Private library"})
+    );
+    assert_eq!(get_json(&router, global).await["results"][0]["type"], "uploaded");
+    request(
+        &router,
+        "DELETE",
+        "/local/-/package/external/dist-tags/latest",
+        "",
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(get_json(&router, search).await["total"], 0);
+    assert_eq!(get_json(&router, global).await["total"], 0);
+    assert_eq!(upstream.received_requests().await.unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn search_filters_private_names_before_pagination() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut settings = config(&dir, "https://example.test", true);
+    settings.indexes[1].anonymous_read = Some(false);
+    settings.indexes[1].tokens[0]
+        .actions
+        .insert(peryx_identity::Action::Read);
+    let router = build_router(&settings).unwrap();
+    request(
+        &router,
+        "PUT",
+        "/local/private",
+        &publish("private", "1.0.0").to_string(),
+        StatusCode::CREATED,
+    )
+    .await;
+    assert_eq!(get_json(&router, "/+search?q=private").await["total"], 0);
+    request(
+        &router,
+        "PUT",
+        "/local/another",
+        &publish("another", "1.0.0").to_string(),
+        StatusCode::CREATED,
+    )
+    .await;
+    assert_eq!(get_json(&router, "/+search?q=another").await["total"], 0);
+    let path = "/team/npm/-/v1/search?text=private";
+    assert_eq!(get_json(&router, path).await["total"], 1);
+    let response = router
+        .oneshot(Request::get(path).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let body = to_bytes(response.into_body(), 1024).await.unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap(),
+        json!({"objects":[],"total":0})
+    );
+}
+
+#[tokio::test]
+async fn legacy_login_accepts_only_configured_tokens() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = build_state(&config(&dir, "https://example.test", true)).unwrap();
+    let router = router_for(state.clone(), Router::new());
+    let path = "/team/npm/-/user/org.couchdb.user:writer";
+    request(
+        &router,
+        "PUT",
+        path,
+        r#"{"name":"writer","password":"wrong"}"#,
+        StatusCode::UNAUTHORIZED,
+    )
+    .await;
+    let bytes = request(
+        &router,
+        "PUT",
+        path,
+        r#"{"name":"writer","password":"test-secret"}"#,
+        StatusCode::CREATED,
+    )
+    .await;
+    assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap()["token"], "test-secret");
+    let principal = peryx_ecosystem_npm::registration().rate_limit_principal.unwrap();
+    let mut headers = axum::http::HeaderMap::new();
+    headers.insert("authorization", "Bearer test-secret".parse().unwrap());
+    assert_eq!(
+        principal.resolve(&state.serving, Some(2), &headers),
+        peryx_identity::Principal::Named {
+            subject: "writer".into()
+        }
+    );
+}
+
+#[test]
+fn npmrc_scopes_credentials_to_the_route() {
+    let snippet = peryx_ecosystem_npm::registration().snippets.unwrap();
+    let base = peryx_driver::discovery::BaseUrl::parse("https://registry.test").unwrap();
+    assert_eq!(
+        snippet.text(&base, "team/npm", true, "npmrc").unwrap().unwrap(),
+        "registry=https://registry.test/team/npm/\n//registry.test/team/npm/:_authToken=${NPM_TOKEN}\n"
+    );
+    assert_eq!(
+        snippet.text(&base, "team/npm", false, "npmrc").unwrap().unwrap(),
+        "registry=https://registry.test/team/npm/\n"
+    );
+    assert!(snippet.text(&base, "team/npm", true, "pip").unwrap().is_none());
 }

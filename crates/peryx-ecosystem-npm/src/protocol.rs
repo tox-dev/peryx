@@ -42,6 +42,11 @@ impl IndexedProtocolDriver for Npm {
         headers: HeaderMap,
         method: Method,
     ) -> Response {
+        if rest == "-/v1/search" {
+            return crate::search::search(state, position, uri, credentials(&headers))
+                .await
+                .unwrap_or_else(error);
+        }
         read(&state, position, &rest, &uri, &headers, method == Method::HEAD)
             .await
             .unwrap_or_else(error)
@@ -74,7 +79,7 @@ fn credentials(headers: &HeaderMap) -> Option<BasicCredentials> {
         .or_else(|| parse_basic(value))
 }
 
-fn permit(
+pub fn permit(
     state: &ServingState,
     index: &Index,
     credential: Option<&BasicCredentials>,
@@ -114,17 +119,8 @@ async fn read(
         return Ok(Json(json!({})).into_response());
     }
     if path == "-/whoami" {
-        let credential = credentials(headers);
-        for pos in composed_indexes(&state.indexes, position) {
-            let identity = state
-                .index_at(pos)
-                .acl
-                .identify_credentials(credential.as_ref(), (state.clock)());
-            if let peryx_identity::Principal::Named { subject } = identity.principal {
-                return Ok(Json(json!({"username":subject})).into_response());
-            }
-        }
-        return Err(StatusCode::UNAUTHORIZED);
+        let subject = identify(state, position, credentials(headers).as_ref()).ok_or(StatusCode::UNAUTHORIZED)?;
+        return Ok(Json(json!({"username":subject})).into_response());
     }
     let tags = path
         .strip_prefix("-/package/")
@@ -239,12 +235,18 @@ async fn tarball(
 
 async fn write(state: &ServingState, request: Request) -> Result<Response, StatusCode> {
     let (parts, body) = request.into_parts();
-    let (index, path) = state
-        .resolve(parts.uri.path().trim_start_matches('/'))
+    let (position, path) = state
+        .resolve_position(parts.uri.path().trim_start_matches('/'))
         .ok_or(StatusCode::NOT_FOUND)?;
+    let index = state.index_at(position);
     let path = percent_decode_str(path)
         .decode_utf8()
         .map_err(|_| StatusCode::BAD_REQUEST)?;
+    if parts.method == Method::PUT
+        && let Some(user) = path.strip_prefix("-/user/org.couchdb.user:")
+    {
+        return login(state, position, user, body).await;
+    }
     let tags = path.strip_prefix("-/package/");
     let (name, rest) = parse_path(tags.unwrap_or(&path)).ok_or(StatusCode::BAD_REQUEST)?;
     let revision = rest.strip_prefix("-rev/").filter(|_| tags.is_none());
@@ -385,4 +387,53 @@ async fn deprecate(state: &ServingState, key: &str, name: &str, update: Package)
     }
     record.edit(state, key).await?;
     Ok(Json(json!({"ok":true})).into_response())
+}
+
+fn identify(state: &ServingState, position: usize, credentials: Option<&BasicCredentials>) -> Option<String> {
+    for pos in composed_indexes(&state.indexes, position) {
+        let identity = state
+            .index_at(pos)
+            .acl
+            .identify_credentials(credentials, (state.clock)());
+        if let peryx_identity::Principal::Named { subject } = identity.principal {
+            return Some(subject);
+        }
+    }
+    None
+}
+
+impl peryx_driver::serving::RateLimitPrincipal for Npm {
+    fn resolve(&self, state: &ServingState, position: Option<usize>, headers: &HeaderMap) -> peryx_identity::Principal {
+        position
+            .and_then(|pos| identify(state, pos, credentials(headers).as_ref()))
+            .map_or(peryx_identity::Principal::Anonymous, |subject| {
+                peryx_identity::Principal::Named { subject }
+            })
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct Login {
+    name: String,
+    password: String,
+}
+
+async fn login(state: &ServingState, position: usize, user: &str, body: Body) -> Result<Response, StatusCode> {
+    let bytes = to_bytes(body, 16 * 1024)
+        .await
+        .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
+    let login: Login = serde_json::from_slice(&bytes).map_err(|_| StatusCode::BAD_REQUEST)?;
+    let credential = BasicCredentials {
+        user: login.name,
+        password: login.password,
+    };
+    if credential.user != user || identify(state, position, Some(&credential)).as_deref() != Some(user) {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    Ok((
+        StatusCode::CREATED,
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(json!({"ok":true,"token":credential.password})),
+    )
+        .into_response())
 }
