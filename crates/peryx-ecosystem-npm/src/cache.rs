@@ -139,10 +139,25 @@ pub async fn download(
         .acquire(&index.name)
         .await
         .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
+    let bound = composed
+        .iter()
+        .filter_map(|&position| {
+            let policy = &state.index_at(position).policy;
+            let limit = usize::try_from(policy.max_artifact_size()?).ok()?;
+            (limit < MAX_TARBALL).then_some((limit, policy))
+        })
+        .min_by_key(|&(limit, _)| limit);
+    let limit = bound.map_or(MAX_TARBALL, |(limit, _)| limit);
     let (bytes, headers) = client
-        .fetch_limited_with_headers(url.as_str(), MAX_TARBALL)
+        .fetch_limited_with_headers(url.as_str(), limit)
         .await
-        .map_err(|_| StatusCode::BAD_GATEWAY)?;
+        .map_err(|error| match (error, bound) {
+            (peryx_upstream::UpstreamError::ResponseTooLarge { .. }, Some((_, policy))) => {
+                policy.record_size_limit_exceeded(PolicyAction::Cached, name, limit as u64);
+                StatusCode::FORBIDDEN
+            }
+            _ => StatusCode::BAD_GATEWAY,
+        })?;
     for &position in composed {
         state
             .index_at(position)

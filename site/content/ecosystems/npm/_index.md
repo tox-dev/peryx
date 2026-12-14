@@ -46,8 +46,9 @@ dependencies or download its tarball. The download uses the same index route. Co
 running the install command.
 
 The source badge identifies the hosted or cached index. **Metadata only** means this node has seen the release but has
-yet to fetch its tarball. **Local** means the node recorded the download or publish. Check the exact version you need
-before [taking a worker offline](@/ecosystems/npm/guides/ci-cache.md).
+yet to fetch its tarball. **Local** means the node recorded the download or publish. If the stored tarball exceeds the
+route’s size limit, the page shows **Blocked by size policy** and hides the download link and install command. Check the
+exact version you need before [taking a worker offline](@/ecosystems/npm/guides/ci-cache.md).
 
 <figure class="screen">
   <img class="screen-light" src="/screens/npm-package-light.png"

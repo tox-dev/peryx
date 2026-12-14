@@ -207,7 +207,6 @@ pub struct Runner {
 struct Core {
     process: Box<dyn Process>,
     comparator: Box<dyn Comparator>,
-    http: reqwest::Client,
     root: PathBuf,
     machine: MachineProfile,
 }
@@ -264,11 +263,9 @@ impl Core {
         root: PathBuf,
         machine: MachineProfile,
     ) -> Self {
-        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         Self {
             process: Box::new(process),
             comparator: Box::new(comparator),
-            http: reqwest::Client::new(),
             root,
             machine,
         }
@@ -313,7 +310,7 @@ impl Core {
                 rounds: cli.rounds,
                 skip: &cli.skip,
                 only: &cli.only,
-                http: &self.http,
+                http: &peryx_bench_core::servers::http_client()?,
                 matches: &cli.matches,
             })
             .await

@@ -289,8 +289,14 @@ impl BlobStorage {
     /// # Errors
     /// Returns a contextual write error.
     pub async fn stage_bytes(&self, bytes: &[u8]) -> Result<BlobStaged, BlobError> {
+        self.stage_owned(bytes::Bytes::copy_from_slice(bytes)).await
+    }
+
+    /// # Errors
+    /// Returns a contextual write error.
+    pub async fn stage_owned(&self, bytes: bytes::Bytes) -> Result<BlobStaged, BlobError> {
         let mut write = self.begin().await?;
-        write.write_chunk(bytes::Bytes::copy_from_slice(bytes)).await?;
+        write.write_chunk(bytes).await?;
         write.finish().await
     }
 

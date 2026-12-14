@@ -181,16 +181,36 @@ async fn tags_point_only_to_published_versions() {
     )
     .await;
     let tags = "/team/npm/-/package/pkg/dist-tags";
-    let tag = format!("{tags}/beta");
+    for tag in ["v1", "v1.0.0", "v1.x", "~v1.2"] {
+        request(
+            &router,
+            "PUT",
+            &format!("{tags}/{tag}"),
+            r#""1.0.0""#,
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+    }
+    request(&router, "DELETE", &format!("{tags}/v1"), "", StatusCode::NOT_FOUND).await;
+    for tag in ["v~1", "~~1"] {
+        let url = format!("{tags}/{tag}");
+        request(&router, "PUT", &url, r#""1.0.0""#, StatusCode::OK).await;
+        request(&router, "DELETE", &url, "", StatusCode::OK).await;
+    }
+    let tag = format!("{tags}/vnext");
     request(&router, "PUT", &tag, r#""2.0.0""#, StatusCode::NOT_FOUND).await;
     request(&router, "PUT", &tag, r#""1.0.0""#, StatusCode::OK).await;
     let bytes = request(&router, "GET", tags, "", StatusCode::OK).await;
     assert_eq!(
         serde_json::from_slice::<Value>(&bytes).unwrap(),
-        json!({"beta":"1.0.0","latest":"1.0.0"})
+        json!({"vnext":"1.0.0","latest":"1.0.0"})
+    );
+    assert_eq!(
+        get_json(&router, "/team/npm/pkg/vnext").await["dist"]["tarball"],
+        "http://registry.test/team/npm/pkg/-/pkg-1.0.0.tgz"
     );
     request(&router, "DELETE", &tag, "", StatusCode::OK).await;
-    request(&router, "GET", "/local/pkg/beta", "", StatusCode::NOT_FOUND).await;
+    request(&router, "GET", "/local/pkg/vnext", "", StatusCode::NOT_FOUND).await;
 }
 
 #[tokio::test]
@@ -242,8 +262,11 @@ async fn protected_package_miss_stays_local() {
     assert!(upstream.received_requests().await.unwrap().is_empty());
 }
 
+#[rstest]
+#[case::wrong_digest(200)]
+#[case::missing_tarball(404)]
 #[tokio::test]
-async fn corrupt_upstream_bytes_are_never_cached() {
+async fn invalid_upstream_tarballs_are_never_cached(#[case] status: u16) {
     let dir = tempfile::tempdir().unwrap();
     let upstream = MockServer::start().await;
     let url = upstream.uri();
@@ -252,7 +275,7 @@ async fn corrupt_upstream_bytes_are_never_cached() {
         .mount(&upstream)
         .await;
     Mock::given(path("/bytes"))
-        .respond_with(ResponseTemplate::new(200).set_body_bytes("wrong"))
+        .respond_with(ResponseTemplate::new(status).set_body_bytes("wrong"))
         .expect(2)
         .mount(&upstream)
         .await;
@@ -1099,6 +1122,26 @@ async fn get_json(router: &Router, path: &str) -> Value {
 }
 
 #[tokio::test]
+async fn virtual_search_omits_published_packages_blocked_on_the_route() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut settings = config(&dir, "http://localhost", true);
+    settings.indexes[2].policy.block_resources.push("pkg".into());
+    let router = build_router(&settings).unwrap();
+    request(
+        &router,
+        "PUT",
+        "/local/pkg",
+        &publish("pkg", "1.0.0").to_string(),
+        StatusCode::CREATED,
+    )
+    .await;
+    assert_eq!(get_json(&router, "/local/-/v1/search").await["total"], 1);
+    assert_eq!(get_json(&router, "/team/npm/-/v1/search").await["total"], 0);
+    let listing = get_json(&router, "/+ui/browse?index=team%2Fnpm").await;
+    assert_eq!(listing["sections"][0]["rows"], json!([]));
+}
+
+#[tokio::test]
 async fn search_follows_hosted_precedence_and_protection() {
     let dir = tempfile::tempdir().unwrap();
     let upstream = MockServer::start().await;
@@ -1415,6 +1458,10 @@ async fn provenance_binds_the_scoped_name_and_tarball() {
                 info["versions"]["1.0.0"]["dist"]["attestations"]["url"],
                 format!("http://registry.test{proof}")
             );
+            assert_eq!(
+                get_json(&router, &format!("{path}/latest")).await,
+                info["versions"]["1.0.0"]
+            );
             assert_eq!(get_json(&router, proof).await["attestations"][0]["bundle"], bundle);
             let page = get_json(&router, "/+ui/browse?index=local&package=%40org%2Fpkg").await;
             assert_eq!(
@@ -1705,6 +1752,53 @@ async fn private_upstream_response_is_not_indexed() {
 }
 
 #[tokio::test]
+async fn virtual_cache_miss_enforces_the_route_size_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let upstream = MockServer::start().await;
+    let mut settings = config(&dir, &upstream.uri(), false);
+    settings.indexes[2].policy.max_artifact_size_bytes = Some(7);
+    let state = build_state(&settings).unwrap();
+    let router = router_for(state.clone(), Router::new());
+    Mock::given(path("/pkg"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(package(
+            "pkg",
+            "1.0.0",
+            &format!("{}/bytes", upstream.uri()),
+        )))
+        .mount(&upstream)
+        .await;
+    Mock::given(path("/bytes"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes("contents"))
+        .expect(2)
+        .mount(&upstream)
+        .await;
+    request(
+        &router,
+        "GET",
+        "/team/npm/pkg/-/pkg-1.0.0.tgz",
+        "",
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    state.serving.meta.shutdown_policy_decisions();
+    let history = state
+        .serving
+        .meta
+        .query_policy_decisions(&peryx_storage::meta::PolicyDecisionQuery {
+            repository: Some("all".into()),
+            resource: Some("pkg".into()),
+            rule: Some("max-artifact-size".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(history.decisions.len(), 1);
+    assert_eq!(
+        request(&router, "GET", "/remote/pkg/-/pkg-1.0.0.tgz", "", StatusCode::OK).await,
+        "contents"
+    );
+}
+
+#[tokio::test]
 async fn cached_older_release_counts_as_local_and_refills_after_blob_loss() {
     let dir = tempfile::tempdir().unwrap();
     let upstream = MockServer::start().await;
@@ -1730,6 +1824,10 @@ async fn cached_older_release_counts_as_local_and_refills_after_blob_loss() {
     assert_eq!(get_json(&router, search).await["total"], 0);
     let path = "/remote/pkg/-/pkg-1.0.0.tgz";
     assert_eq!(request(&router, "GET", path, "", StatusCode::OK).await, "contents");
+    let blocked = get_json(&router, "/+ui/browse?index=team%2Fnpm&package=pkg&version=1.0.0").await;
+    assert_eq!(blocked["badges"][1]["label"], "blocked by size policy");
+    assert!(blocked["sections"][0]["entries"][0]["href"].is_null());
+    assert!(blocked["command"].is_null());
     assert_eq!(get_json(&router, search).await["total"], 1);
     assert_eq!(
         get_json(&router, "/team/npm/+search?q=pkg&availability=local").await["total"],

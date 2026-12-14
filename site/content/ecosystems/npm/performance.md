@@ -218,3 +218,19 @@ on the same machine and filesystem, especially for publishes that commit to disk
 | Cached metadata for 100 versions              |           107 µs |
 | Cached 64 KiB tarball through a virtual index |          99.9 µs |
 | Fresh 64 KiB publish through a virtual index  |          24.3 ms |
+
+### Selecting one of 100 versions
+
+A request for `/all/external/latest` returns one manifest. The
+[earlier implementation](https://github.com/gaborbernat/peryx/blob/999a142245210fa9bdbd12f3e71d1e250e7aa6e2/crates/peryx-ecosystem-npm/src/protocol.rs#L202-L215)
+rewrote all 100 tarball URLs and cloned the selected manifest. Peryx now resolves the tag first and rewrites only the
+selected manifest. Both builds still read and decode the full package record.
+
+We ran the same Criterion case on one CPU core in the order old, new, new, old. With 50 samples per run, the old build
+took **105.1 µs** and **91.9 µs** per request. The new build took **79.9 µs** and **81.2 µs**. Shorter 30-sample runs
+varied more, with one pair within 2 µs. Other builds ran on the same host during this comparison.
+
+```shell
+cargo bench -p peryx-ecosystem-npm --bench registry -- npm_cached_latest_100_versions \
+  --sample-size 50 --measurement-time 5 --warm-up-time 1
+```

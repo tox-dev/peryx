@@ -21,7 +21,9 @@ use serde_json::json;
 
 use crate::Npm;
 use crate::cache::{self, MAX_TARBALL};
-use crate::package::{Package, Publication, basename, parse_path, publication, valid_tag};
+use crate::package::{
+    Package, Publication, basename, parse_path, publication, rewrite_manifest, valid_component, valid_tag,
+};
 use crate::store::{Record, check_digest, key};
 
 #[async_trait]
@@ -199,23 +201,32 @@ async fn read(
         if state.tls_terminated && root.starts_with("http:") {
             root.insert(4, 's');
         }
-        record.package.rewrite(&root);
-        for version in record.attestations.keys() {
-            record.package.versions.get_mut(version).expect("attested version")["dist"]["attestations"]["url"] =
-                format!("{root}/-/npm/v1/attestations/{name}@{version}").into();
-        }
-        if rest.is_empty() {
-            return Ok(Json(record.package).into_response());
-        }
-        let version = record.package.tags.get(rest).map_or(rest, String::as_str);
-        return record
-            .package
-            .versions
-            .get(version)
-            .map(|manifest| Json(manifest).into_response())
-            .ok_or(StatusCode::NOT_FOUND);
+        return metadata(record, &root, rest);
     }
     Err(StatusCode::NOT_FOUND)
+}
+
+fn metadata(mut record: Record, root: &str, requested: &str) -> Result<Response, StatusCode> {
+    let package = &mut record.package;
+    let rewrite = |version: &str, manifest: &mut serde_json::Value| {
+        rewrite_manifest(
+            root,
+            &package.name,
+            version,
+            manifest,
+            record.attestations.contains_key(version),
+        );
+    };
+    if requested.is_empty() {
+        for (version, manifest) in &mut package.versions {
+            rewrite(version, manifest);
+        }
+        return Ok(Json(record.package).into_response());
+    }
+    let version = package.tags.get(requested).map_or(requested, String::as_str);
+    let mut manifest = package.versions.remove(version).ok_or(StatusCode::NOT_FOUND)?;
+    rewrite(version, &mut manifest);
+    Ok(Json(manifest).into_response())
 }
 
 async fn tarball(
@@ -296,7 +307,13 @@ async fn write(state: &ServingState, request: Request) -> Result<Response, Statu
     let tag = match tags {
         Some(_) => Some(
             rest.strip_prefix("dist-tags/")
-                .filter(|tag| valid_tag(tag))
+                .filter(|tag| {
+                    if parts.method == Method::DELETE {
+                        valid_component(tag)
+                    } else {
+                        valid_tag(tag)
+                    }
+                })
                 .ok_or(StatusCode::BAD_REQUEST)?,
         ),
         None if revision.is_some() => None,
@@ -395,7 +412,7 @@ async fn publish(
     let mut record = Record::load(&state.meta, &key)?.unwrap_or_default();
     let (version, manifest) = package.versions.into_iter().next().expect("one published version");
     if record.package.versions.contains_key(&version) {
-        crate::commit::retry(state, name, &operation, &bytes, record.blobs[&version].as_str()).await?;
+        crate::commit::retry(state, name, &operation, bytes, record.blobs[&version].as_str()).await?;
     } else {
         record.package.name = package.name;
         record.package.fields.extend(package.fields);
@@ -411,7 +428,7 @@ async fn publish(
         record.package.tags.extend(package.tags);
         record.package.revise();
         record
-            .publish(state, index, hosted, &version, &bytes, &operation)
+            .publish(state, index, hosted, &version, bytes, &operation)
             .await?;
     }
     Ok((StatusCode::CREATED, Json(json!({"ok":true,"id":name}))).into_response())

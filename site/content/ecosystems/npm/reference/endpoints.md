@@ -33,5 +33,8 @@ results, with a maximum page size of 250. Access checks precede pagination.
 | `GET`           | `/-/npm/v1/attestations/<package>@<version>` | Retrieve hosted provenance                       | `200`          |
 | `PUT`, `DELETE` | `/<package>/-rev/<revision>`                 | Remove one version or the whole package          | `200`          |
 
+Use a tag such as `next` or `beta`. Peryx rejects version ranges such as `v1`, `1.x` and `~v1.2` as tag names with
+`400`.
+
 Use the current `_rev` from the packument for removal. A conflicting revision returns `409`. See
 [manage releases](@/ecosystems/npm/guides/publish.md) for authorization requirements.

@@ -32,12 +32,13 @@ impl Package {
                     && manifest["dist"]["tarball"].is_string()
             })
     }
+}
 
-    pub fn rewrite(&mut self, root: &str) {
-        let file = basename(&self.name);
-        for (version, manifest) in &mut self.versions {
-            manifest["dist"]["tarball"] = Value::String(format!("{root}/{}/-/{file}-{version}.tgz", self.name));
-        }
+pub fn rewrite_manifest(root: &str, name: &str, version: &str, manifest: &mut Value, attested: bool) {
+    let dist = &mut manifest["dist"];
+    dist["tarball"] = format!("{root}/{name}/-/{}-{version}.tgz", basename(name)).into();
+    if attested {
+        dist["attestations"]["url"] = format!("{root}/-/npm/v1/attestations/{name}@{version}").into();
     }
 }
 
@@ -138,10 +139,11 @@ pub fn parse_path(path: &str) -> Option<(&str, &str)> {
 }
 
 pub fn valid_tag(tag: &str) -> bool {
-    valid_component(tag) && semver::VersionReq::parse(tag).is_err()
+    let range = tag.strip_prefix('~').unwrap_or(tag).trim_start_matches('v');
+    valid_component(tag) && (range.starts_with('~') || semver::VersionReq::parse(range).is_err())
 }
 
-fn valid_component(value: &str) -> bool {
+pub fn valid_component(value: &str) -> bool {
     !matches!(value, "" | "." | "..")
         && value
             .bytes()

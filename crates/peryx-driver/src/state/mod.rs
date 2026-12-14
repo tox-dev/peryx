@@ -60,8 +60,11 @@ impl peryx_ha::ReplicaViewApplier for AppState {
         if committed.is_empty() {
             return;
         }
-        for driver in self.replicated_apply_drivers() {
-            driver.blobs_placed(&self.serving, committed);
+        for cache in self
+            .replicated_apply_drivers()
+            .filter_map(|driver| driver.replica_cache())
+        {
+            cache.blobs_placed(&self.serving, committed);
         }
         let unnamed = committed.iter().any(|commit| commit.keys.is_empty());
         let keys = committed
@@ -76,8 +79,11 @@ impl peryx_ha::ReplicaViewApplier for AppState {
     }
 
     fn invalidate_checkpoint(&self) {
-        for driver in self.replicated_apply_drivers() {
-            driver.invalidate_checkpoint(&self.serving);
+        for cache in self
+            .replicated_apply_drivers()
+            .filter_map(|driver| driver.replica_cache())
+        {
+            cache.invalidate_checkpoint(&self.serving);
         }
         self.serving.cache.invalidate_all();
         self.serving.revocations.invalidate_all();

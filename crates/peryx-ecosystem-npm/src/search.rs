@@ -7,7 +7,7 @@ use axum::response::{IntoResponse as _, Response};
 use peryx_core::{BrowseCell, BrowsePage, BrowseRow, BrowseSection};
 use peryx_driver::ServingState;
 use peryx_driver::serving::{BrowseDriver, BrowseError, BrowseRequest};
-use peryx_identity::{Action, ArtifactDigest, BasicCredentials};
+use peryx_identity::{Action, ArtifactDigest, BasicCredentials, ResourceMatch, authorize};
 use peryx_index::{IndexKind, composed_indexes, leaf_order};
 use peryx_policy::PolicyAction;
 use peryx_search::{
@@ -22,20 +22,73 @@ use crate::{ECOSYSTEM, Npm};
 
 mod browse;
 
-fn names(ctx: &IndexerCtx<'_>, position: usize) -> Result<BTreeSet<String>, SearchError> {
-    let mut names = BTreeSet::new();
-    for pos in leaf_order(ctx.indexes, &[position]) {
-        let prefix = key(ctx.index_at(pos), "");
-        for row in ctx.meta.driver_prefix_keys(&prefix)? {
-            names.insert(row[prefix.len()..].to_owned());
+struct Route {
+    composed: Vec<usize>,
+    leaves: Vec<usize>,
+    limit: Option<u64>,
+}
+
+impl Route {
+    fn new(ctx: &IndexerCtx<'_>, position: usize) -> Self {
+        let composed = composed_indexes(ctx.indexes, position);
+        let limit = composed
+            .iter()
+            .filter_map(|&pos| ctx.index_at(pos).policy.max_artifact_size())
+            .min();
+        Self {
+            composed,
+            leaves: leaf_order(ctx.indexes, &[position]),
+            limit,
         }
     }
-    Ok(names)
+
+    fn permits_size(&self, record: &Record, version: &str) -> bool {
+        self.limit
+            .is_none_or(|limit| record.sizes.get(version).is_some_and(|size| *size <= limit))
+    }
+
+    fn names(&self, ctx: &IndexerCtx<'_>) -> Result<BTreeSet<String>, SearchError> {
+        let mut names = BTreeSet::new();
+        for &pos in &self.leaves {
+            let prefix = key(ctx.index_at(pos), "");
+            for row in ctx.meta.driver_prefix_keys(&prefix)? {
+                names.insert(row[prefix.len()..].to_owned());
+            }
+        }
+        Ok(names)
+    }
 }
 
 struct Hit {
     document: SearchDocument,
-    package: Value,
+    record: Arc<Record>,
+}
+
+impl Hit {
+    fn package(&self) -> Value {
+        let record = &self.record;
+        let name = &record.package.name;
+        let version = &record.package.tags["latest"];
+        let manifest = &record.package.versions[version];
+        let mut maintainers = Vec::new();
+        if let Some(people) = manifest["maintainers"].as_array() {
+            for person in people {
+                if let Some(username) = person["username"].as_str().or_else(|| person["name"].as_str()) {
+                    maintainers.push(json!({"username":username}));
+                }
+            }
+        }
+        let mut package = json!({"name":name,"version":version,"maintainers":maintainers});
+        if let Some(date) = record.package.time.get(version).and_then(Value::as_str) {
+            package["date"] = date.into();
+        }
+        for field in ["description", "keywords", "license", "author", "deprecated"] {
+            if let Some(value) = manifest.get(field) {
+                package[field] = value.clone();
+            }
+        }
+        package
+    }
 }
 
 const MAX_MISSING: usize = 4096;
@@ -111,21 +164,28 @@ impl Catalog {
     fn resolve(
         &self,
         ctx: &IndexerCtx<'_>,
-        position: usize,
+        route: &Route,
         name: &str,
         full: bool,
     ) -> Result<Option<(Arc<Record>, bool)>, SearchError> {
-        let composed = composed_indexes(ctx.indexes, position);
-        for leaf in leaf_order(ctx.indexes, &[position]) {
+        let denied = |action| {
+            route
+                .composed
+                .iter()
+                .any(|&pos| ctx.index_at(pos).policy.check_resource(action, name).is_err())
+        };
+        if denied(PolicyAction::Serve) {
+            return Ok(None);
+        }
+        let mut checked_cache = false;
+        for &leaf in &route.leaves {
             let source = ctx.index_at(leaf);
             let cached = matches!(source.kind, IndexKind::Cached { .. });
-            for &pos in &composed {
-                let policy = &ctx.index_at(pos).policy;
-                if policy.check_resource(PolicyAction::Serve, name).is_err()
-                    || cached && policy.check_resource(PolicyAction::Cached, name).is_err()
-                {
+            if cached && !checked_cache {
+                if denied(PolicyAction::Cached) {
                     return Ok(None);
                 }
+                checked_cache = true;
             }
             let key = key(source, name);
             let record = if full {
@@ -157,13 +217,12 @@ impl Catalog {
     fn lookup(
         &self,
         ctx: &IndexerCtx<'_>,
-        position: usize,
+        route: &Route,
         name: &str,
         include_placement: bool,
     ) -> Result<Option<Hit>, SearchError> {
-        let composed = composed_indexes(ctx.indexes, position);
-        let index = ctx.index_at(position);
-        let Some((record, cached)) = self.resolve(ctx, position, name, false)? else {
+        let index = ctx.index_at(route.composed[0]);
+        let Some((record, cached)) = self.resolve(ctx, route, name, false)? else {
             return Ok(None);
         };
         let Some(version) = record.package.tags.get("latest") else {
@@ -177,25 +236,8 @@ impl Catalog {
         {
             return Ok(None);
         }
-        let available_locally = include_placement && available_locally(self, ctx, &record, &composed)?;
+        let available_locally = include_placement && available_locally(self, ctx, &record, route)?;
         let summary = manifest["description"].as_str().map(str::to_owned);
-        let mut maintainers = Vec::new();
-        if let Some(people) = manifest["maintainers"].as_array() {
-            for person in people {
-                if let Some(username) = person["username"].as_str().or_else(|| person["name"].as_str()) {
-                    maintainers.push(json!({"username":username}));
-                }
-            }
-        }
-        let mut package = json!({"name":name,"version":version,"maintainers":maintainers});
-        if let Some(date) = record.package.time.get(version).and_then(Value::as_str) {
-            package["date"] = date.into();
-        }
-        for field in ["description", "keywords", "license", "author", "deprecated"] {
-            if let Some(value) = manifest.get(field) {
-                package[field] = value.clone();
-            }
-        }
         Ok(Some(Hit {
             document: SearchDocument {
                 display_label: name.into(),
@@ -220,7 +262,7 @@ impl Catalog {
                 ),
                 summary,
             },
-            package,
+            record,
         }))
     }
 }
@@ -229,16 +271,10 @@ fn available_locally(
     catalog: &Catalog,
     ctx: &IndexerCtx<'_>,
     record: &Record,
-    composed: &[usize],
+    route: &Route,
 ) -> Result<bool, SearchError> {
-    let limit = composed
-        .iter()
-        .filter_map(|&position| ctx.index_at(position).policy.max_artifact_size())
-        .min();
     for (version, digest) in &record.blobs {
-        if let Some(maximum) = limit
-            && record.sizes.get(version).is_none_or(|size| *size > maximum)
-        {
+        if !route.permits_size(record, version) {
             continue;
         }
         // A refill must see the miss even when it races the placement read.
@@ -316,8 +352,9 @@ impl SearchDocumentProvider for Catalog {
         let mut documents = Vec::new();
         for pos in 0..ctx.indexes.len() {
             if searchable(ctx, pos) {
-                for name in names(ctx, pos)? {
-                    if let Some(hit) = self.lookup(ctx, pos, &name, true)? {
+                let route = Route::new(ctx, pos);
+                for name in route.names(ctx)? {
+                    if let Some(hit) = self.lookup(ctx, &route, &name, true)? {
                         documents.push(hit.document);
                     }
                 }
@@ -331,7 +368,7 @@ impl SearchDocumentProvider for Catalog {
         for (pos, index) in ctx.indexes.iter().enumerate() {
             if searchable(ctx, pos) {
                 update.keys.push(document_key(&index.route, name));
-                if let Some(hit) = self.lookup(ctx, pos, name, true)? {
+                if let Some(hit) = self.lookup(ctx, &Route::new(ctx, pos), name, true)? {
                     update.documents.push(hit.document);
                 }
             }
@@ -359,22 +396,32 @@ pub async fn search(
     }
     tokio::task::spawn_blocking(move || {
         let ctx = state.indexer_ctx();
-        let composed = composed_indexes(ctx.indexes, position);
+        let route = Route::new(&ctx, position);
+        let now = (state.clock)();
+        let readers = route
+            .composed
+            .iter()
+            .map(|&pos| {
+                let acl = &ctx.index_at(pos).acl;
+                (acl, acl.identify_credentials(credential.as_ref(), now).principal)
+            })
+            .collect::<Vec<_>>();
         let mut objects = Vec::new();
         let mut total = 0;
-        for name in names(&ctx, position)? {
-            if composed.iter().any(|&pos| {
-                crate::protocol::permit(&state, ctx.index_at(pos), credential.as_ref(), &name, Action::Read).is_err()
-            }) {
+        for name in route.names(&ctx)? {
+            if readers
+                .iter()
+                .any(|(acl, principal)| authorize(principal, acl, ResourceMatch::Pattern(&name), Action::Read).is_err())
+            {
                 continue;
             }
-            let Some(hit) = catalog(&state).lookup(&ctx, position, &name, false)? else {
+            let Some(hit) = catalog(&state).lookup(&ctx, &route, &name, false)? else {
                 continue;
             };
             let text = hit.document.text.to_lowercase();
             if query.split_whitespace().all(|term| text.contains(term)) {
                 if total >= from && objects.len() < size {
-                    objects.push(json!({"package":hit.package}));
+                    objects.push(json!({"package":hit.package()}));
                 }
                 total += 1;
             }
@@ -443,7 +490,7 @@ impl BrowseDriver for Npm {
             if let Some(name) = query.get("package") {
                 if crate::package::parse_path(name) != Some((name, ""))
                     || access
-                        .authorize_read(&state, position, peryx_identity::ResourceMatch::Pattern(name))
+                        .authorize_read(&state, position, ResourceMatch::Pattern(name))
                         .is_err()
                 {
                     return Ok(None);
@@ -457,16 +504,22 @@ impl BrowseDriver for Npm {
                 )
                 .map_err(browse_error);
             }
+            let route = Route::new(&ctx, position);
+            let readers = route
+                .composed
+                .iter()
+                .map(|&pos| access.for_index(ctx.index_at(pos)))
+                .collect::<Vec<_>>();
             let mut rows = Vec::new();
-            for name in names(&ctx, position).map_err(browse_error)? {
-                if access
-                    .authorize_read(&state, position, peryx_identity::ResourceMatch::Pattern(&name))
-                    .is_err()
+            for name in route.names(&ctx).map_err(browse_error)? {
+                if readers
+                    .iter()
+                    .any(|reader| reader.authorize_resource(ResourceMatch::Pattern(&name)).is_err())
                 {
                     continue;
                 }
                 let Some((record, _)) = catalog(&state)
-                    .resolve(&ctx, position, &name, false)
+                    .resolve(&ctx, &route, &name, false)
                     .map_err(browse_error)?
                 else {
                     continue;

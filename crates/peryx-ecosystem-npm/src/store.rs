@@ -109,7 +109,7 @@ impl Record {
         index: &Index,
         hosted: &Index,
         version: &str,
-        bytes: &[u8],
+        bytes: Vec<u8>,
         operation: &str,
     ) -> Result<(), StatusCode> {
         let policies = [&index.policy, &hosted.policy];
@@ -123,7 +123,7 @@ impl Record {
                 .filter(|policy| policy.enforces_quota() || policy.has_resource_size_limit())
                 .all(|p| p.quota_audit()),
         };
-        let digest = Digest::of(bytes);
+        let digest = Digest::of(&bytes);
         check_digest(state, &digest)?;
         self.blobs.insert(version.to_owned(), digest.as_str().to_owned());
         self.sizes.insert(version.to_owned(), bytes.len() as u64);
@@ -161,7 +161,7 @@ impl Record {
         });
         let receipt = state
             .blobs
-            .stage_bytes(bytes)
+            .stage_owned(bytes.into())
             .await
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
             .commit_as(&digest)

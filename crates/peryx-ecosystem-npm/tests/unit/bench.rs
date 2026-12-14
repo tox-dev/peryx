@@ -313,3 +313,19 @@ async fn hosted_runs_reject_duplicate_names_and_wrong_installed_packages() {
         assert!(!context.report_path().exists());
     }
 }
+
+#[tokio::test]
+async fn latency_rejects_a_successful_response_with_the_wrong_metadata() {
+    let source = MockServer::start().await;
+    let pin = &CORPUS[0];
+    Mock::given(path(format!("/{}", pin.name)))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "versions":{pin.version:{"dist":{"integrity":"wrong"}}}
+        })))
+        .expect(1)
+        .mount(&source)
+        .await;
+    let http = peryx_bench_core::servers::http_client().unwrap();
+    let error = workloads::load(&http, &source.uri(), pin).await.err().unwrap();
+    assert!(error.to_string().contains("wrong metadata"));
+}

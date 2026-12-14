@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use axum::http::StatusCode;
 use peryx_core::TopologyMode;
 use peryx_driver::ServingState;
-use peryx_driver::serving::ReplicatedApplyDriver;
+use peryx_driver::serving::{ReplicaCache, ReplicatedApplyDriver};
 use peryx_driver::state::ViewBlock;
 use peryx_ha::{AuthorityEpoch, CommittedBlob, CommittedMetadata, OperationKind, WriteDurability};
 use peryx_storage::blob::PlacementReceipt;
@@ -127,7 +127,7 @@ impl Change<'_> {
     }
 }
 
-impl ReplicatedApplyDriver for Npm {
+impl ReplicaCache for Npm {
     fn blobs_placed(&self, state: &ServingState, committed: &[peryx_ha::BlobCommit]) {
         for commit in committed {
             crate::search::placed(state, &commit.digest);
@@ -136,6 +136,12 @@ impl ReplicatedApplyDriver for Npm {
 
     fn invalidate_checkpoint(&self, state: &ServingState) {
         crate::search::invalidate(state, None);
+    }
+}
+
+impl ReplicatedApplyDriver for Npm {
+    fn replica_cache(&self) -> Option<&dyn ReplicaCache> {
+        Some(self)
     }
 
     fn apply_replicated_changes<'key>(
@@ -184,7 +190,7 @@ pub async fn retry(
     state: &ServingState,
     name: &str,
     operation: &str,
-    bytes: &[u8],
+    bytes: Vec<u8>,
     digest: &str,
 ) -> Result<(), StatusCode> {
     let pending = state
@@ -200,7 +206,7 @@ pub async fn retry(
     crate::store::check_digest(state, &expected)?;
     let receipt = state
         .blobs
-        .stage_bytes(bytes)
+        .stage_owned(bytes.into())
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         .commit_as(&expected)

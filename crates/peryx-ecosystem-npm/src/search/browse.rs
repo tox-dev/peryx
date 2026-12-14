@@ -23,7 +23,8 @@ pub(super) fn package(
     name: &str,
     selected: Option<&str>,
 ) -> Result<Option<BrowsePage>, SearchError> {
-    let Some((record, cached)) = catalog.resolve(ctx, position, name, true)? else {
+    let route = super::Route::new(ctx, position);
+    let Some((record, cached)) = catalog.resolve(ctx, &route, name, true)? else {
         return Ok(None);
     };
     let index = ctx.index_at(position);
@@ -48,8 +49,9 @@ pub(super) fn package(
         return Ok(None);
     };
     let manifest = &package.versions[version];
+    let blocked = record.blobs.contains_key(version) && !route.permits_size(&record, version);
     let mut sections = vec![
-        release(&record, &index.route, version),
+        release(&record, &index.route, version, blocked),
         version_table(&record, &href, versions),
     ];
     for (heading, field) in [
@@ -104,14 +106,18 @@ pub(super) fn package(
         ],
         badges: [
             if cached { "cached" } else { "hosted" },
-            availability(ctx, &record, version)?,
+            if blocked {
+                "blocked by size policy"
+            } else {
+                availability(ctx, &record, version)?
+            },
         ]
         .map(|label| BrowseBadge {
             label: label.into(),
             ..BrowseBadge::default()
         })
         .into(),
-        command: Some(format!("npm install {name}@{version}")),
+        command: (!blocked).then(|| format!("npm install {name}@{version}")),
         sections,
         ..BrowsePage::default()
     }))
@@ -131,14 +137,14 @@ fn availability(
         .map_or("location unknown", |placement| placement.availability.as_str()))
 }
 
-fn release(record: &crate::store::Record, route: &str, version: &str) -> BrowseSection {
+fn release(record: &crate::store::Record, route: &str, version: &str, blocked: bool) -> BrowseSection {
     let name = &record.package.name;
     let manifest = &record.package.versions[version];
     let filename = format!("{}-{version}.tgz", basename(name));
     let root = Npm.client_endpoint(route);
     let mut entries = vec![BrowseProperty {
         label: "Tarball".into(),
-        href: Some(format!("{root}{name}/-/{filename}")),
+        href: (!blocked).then(|| format!("{root}{name}/-/{filename}")),
         value: filename,
     }];
     for (label, field) in [

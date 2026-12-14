@@ -117,6 +117,23 @@ pub(super) async fn throughput(
     Ok(rows)
 }
 
+async fn metadata(http: &Client, registry: &str, pin: &Pin<'_>, url: &str) -> anyhow::Result<axum::body::Bytes> {
+    let bytes = get(http, url).await?;
+    let doc: Value = serde_json::from_slice(&bytes)?;
+    let dist = &doc["versions"][pin.version]["dist"];
+    if dist.get("integrity").is_none() {
+        let bytes = get(http, &pin.download(registry)).await?;
+        ensure!(
+            verified(dist, &bytes) && verified(&serde_json::json!({"integrity":pin.integrity}), &bytes),
+            "wrong shasum for {}",
+            pin.name
+        );
+    } else {
+        ensure!(dist["integrity"] == pin.integrity, "wrong metadata for {}", pin.name);
+    }
+    Ok(bytes)
+}
+
 pub(super) async fn endpoints(http: &Client, registry: &str, pins: &[Pin<'_>]) -> anyhow::Result<Vec<Sample>> {
     let mut rows = Vec::new();
     for (label, pin) in [
@@ -124,24 +141,13 @@ pub(super) async fn endpoints(http: &Client, registry: &str, pins: &[Pin<'_>]) -
         ("scoped metadata", pins.last().context("empty corpus")?),
     ] {
         let url = format!("{registry}/{}", pin.name.replace('/', "%2f"));
-        let doc: Value = serde_json::from_slice(&get(http, &url).await?)?;
-        let dist = &doc["versions"][pin.version]["dist"];
-        if dist.get("integrity").is_none() {
-            let bytes = get(http, &pin.download(registry)).await?;
-            ensure!(
-                verified(dist, &bytes) && verified(&serde_json::json!({"integrity":pin.integrity}), &bytes),
-                "wrong shasum for {}",
-                pin.name
-            );
-        } else {
-            ensure!(dist["integrity"] == pin.integrity, "wrong metadata for {}", pin.name);
-        }
+        let reference = &metadata(http, registry, pin, &url).await?;
         let start = Instant::now();
         stream::iter(0..1000)
             .map(|_| get(http, &url))
             .buffer_unordered(8)
             .try_for_each(|bytes| async move {
-                ensure!(!bytes.is_empty(), "empty metadata");
+                ensure!(bytes == *reference, "metadata changed on a warm read");
                 Ok(())
             })
             .await?;
@@ -151,8 +157,8 @@ pub(super) async fn endpoints(http: &Client, registry: &str, pins: &[Pin<'_>]) -
 }
 
 pub(super) async fn load(http: &Client, registry: &str, pin: &Pin<'_>) -> anyhow::Result<Vec<Sample>> {
-    let url = format!("{registry}/{}", pin.name);
-    get(http, &url).await?;
+    let url = format!("{registry}/{}", pin.name.replace('/', "%2f"));
+    let reference = &metadata(http, registry, pin, &url).await?;
     let start = tokio::time::Instant::now();
     let latencies = stream::iter(0..1000)
         .map(|index| {
@@ -161,8 +167,9 @@ pub(super) async fn load(http: &Client, registry: &str, pin: &Pin<'_>) -> anyhow
             async move {
                 tokio::time::sleep_until(scheduled).await;
                 let sent = tokio::time::Instant::now();
-                get(http, url).await?;
+                let bytes = get(http, url).await?;
                 let received = tokio::time::Instant::now();
+                ensure!(bytes == *reference, "metadata changed under load");
                 Ok::<_, anyhow::Error>((
                     (received - scheduled).as_secs_f64() * 1e6,
                     (received - sent).as_secs_f64() * 1e6,

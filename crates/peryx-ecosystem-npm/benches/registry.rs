@@ -140,6 +140,7 @@ fn bench_registry(criterion: &mut Criterion) {
         ("npm_hosted_scoped_metadata", "/local/@org%2flib"),
         ("npm_virtual_dist_tag", "/all/@org%2flib/latest"),
         ("npm_cached_metadata_100_versions", "/remote/external"),
+        ("npm_cached_latest_100_versions", "/all/external/latest"),
         ("npm_virtual_cached_tarball_64k", "/all/external/-/external-1.0.99.tgz"),
     ] {
         criterion.bench_function(name, |bencher| {
