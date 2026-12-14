@@ -11,10 +11,13 @@ publish = false
 peryx = { path = "../../../peryx", version = "2026.1118.1", default-features = false, features = ["composition-npm"] }
 
 [dev-dependencies]
+async-trait.workspace = true
 axum.workspace = true
 base64.workspace = true
 peryx-core.workspace = true
 peryx-driver.workspace = true
+peryx-ha.workspace = true
+peryx-ha-distributed.workspace = true
 peryx-ecosystem-npm.workspace = true
 peryx-identity.workspace = true
 peryx-storage = { workspace = true, features = ["fault-injection"] }

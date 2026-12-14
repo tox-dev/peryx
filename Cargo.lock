@@ -4900,6 +4900,7 @@ dependencies = [
 name = "peryx-ecosystem-npm"
 version = "2026.1118.1"
 dependencies = [
+ "anyhow",
  "async-trait",
  "axum",
  "base64 0.23.1",
@@ -4908,6 +4909,7 @@ dependencies = [
  "percent-encoding",
  "peryx-core",
  "peryx-driver",
+ "peryx-ha",
  "peryx-http",
  "peryx-identity",
  "peryx-index",
@@ -5253,12 +5255,15 @@ dependencies = [
 name = "peryx-npm-system-tests"
 version = "2026.1118.1"
 dependencies = [
+ "async-trait",
  "axum",
  "base64 0.23.1",
  "peryx",
  "peryx-core",
  "peryx-driver",
  "peryx-ecosystem-npm",
+ "peryx-ha",
+ "peryx-ha-distributed",
  "peryx-identity",
  "peryx-storage",
  "peryx-test-support",

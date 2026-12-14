@@ -12,6 +12,7 @@ use peryx_storage::meta::{
 use serde::{Deserialize, Serialize};
 
 use crate::Npm;
+use crate::commit::Change;
 use crate::package::Package;
 
 const PREFIX: &str = "npm:";
@@ -39,6 +40,12 @@ impl Record {
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
             .map(|bytes| serde_json::from_slice(&bytes).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR))
             .transpose()
+    }
+
+    pub async fn edit(&mut self, state: &ServingState, key: &str) -> Result<(), StatusCode> {
+        self.package.revise();
+        let data = serde_json::to_vec(self).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        Change::Edit.commit(state, &self.package.name, key, Some(&data)).await
     }
 
     pub fn save(&self, state: &ServingState, key: &str) -> Result<(), StatusCode> {
@@ -70,6 +77,7 @@ impl Record {
         hosted: &Index,
         version: &str,
         bytes: &[u8],
+        operation: &str,
     ) -> Result<(), StatusCode> {
         let policies = [&index.policy, &hosted.policy];
         let limits = QuotaLimits {
@@ -101,26 +109,24 @@ impl Record {
                 _ => StatusCode::INTERNAL_SERVER_ERROR,
             })?;
         let pending = scopeguard::guard(reservation.id, |id| {
-            if let Err(err) = state.meta.release_quota_reservation(id) {
+            if let Err(err) = state.meta.release_pending_quota_reservation(id) {
                 tracing::error!(%id, %err, "failed to release npm upload quota");
             }
         });
-        state
+        let receipt = state
             .blobs
-            .put_bytes_as(bytes, &digest)
+            .stage_bytes(bytes)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+            .commit_as(&digest)
             .await
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         self.blobs.insert(version.to_owned(), digest.as_str().to_owned());
         let data = serde_json::to_vec(self).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        state
-            .meta
-            .commit_driver_txn_with_quota::<_, QuotaError>(reservation.id, |txn| {
-                txn.put(&key(hosted, &self.package.name), &data)?;
-                Ok(((), Vec::new()))
-            })
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        Change::Publish(reservation.id, &receipt, operation)
+            .commit(state, &self.package.name, &key(hosted, &self.package.name), Some(&data))
+            .await?;
         scopeguard::ScopeGuard::into_inner(pending);
-        state.invalidate_search_resource(&self.package.name);
         Ok(())
     }
 }
@@ -168,7 +174,7 @@ impl BlobReferenceDriver for Npm {
 }
 
 impl Record {
-    pub fn unpublish(
+    pub async fn unpublish(
         mut self,
         state: &ServingState,
         hosted: &Index,
@@ -215,23 +221,10 @@ impl Record {
                 resource: Some(&self.package.name),
                 group: Some(version),
                 digest,
-            });
-        state
-            .meta
-            .commit_driver_txn_release_allocations::<_, QuotaError>(
-                allocations,
-                |()| true,
-                |txn| {
-                    if let Some(data) = data {
-                        txn.put(&key, &data)?;
-                    } else {
-                        txn.remove(&key)?;
-                    }
-                    Ok(((), Vec::new()))
-                },
-            )
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        state.invalidate_search_resource(&self.package.name);
-        Ok(())
+            })
+            .collect();
+        Change::Delete(allocations)
+            .commit(state, &self.package.name, &key, data.as_deref())
+            .await
     }
 }

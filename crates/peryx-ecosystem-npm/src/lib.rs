@@ -9,6 +9,7 @@ use peryx_driver::serving::{
 use peryx_plugin_registry::PluginRegistration;
 
 mod cache;
+mod commit;
 mod package;
 mod protocol;
 mod store;
@@ -128,10 +129,12 @@ impl EcosystemOpenApi for Npm {
 impl DistributedRuntime for Npm {
     fn install(
         &self,
-        _: &mut DistributedInstallContext<'_>,
-        _: &[(&str, &CompiledEcosystemSettings)],
+        context: &mut DistributedInstallContext<'_>,
+        settings: &[(&str, &CompiledEcosystemSettings)],
     ) -> Result<(), String> {
-        Err("npm indexes require availability.mode = \"none\"".to_owned())
+        EcosystemRuntime::install(self, context.runtime(), settings)?;
+        context.register_replicated_apply(ECOSYSTEM, Arc::new(Self));
+        Ok(())
     }
 }
 

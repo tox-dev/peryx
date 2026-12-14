@@ -196,12 +196,19 @@ async fn tarball(
     head: bool,
 ) -> Result<Response, StatusCode> {
     check_digest(state, digest)?;
-    let meta = state
+    let meta = match state
         .blobs
         .head(digest)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-        .ok_or(StatusCode::NOT_FOUND)?;
+    {
+        Some(meta) => meta,
+        None => state
+            .ensure_blob_local(digest)
+            .await
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+            .ok_or(StatusCode::NOT_FOUND)?,
+    };
     for &position in composed {
         state
             .index_at(position)
@@ -286,7 +293,8 @@ async fn write(state: &ServingState, request: Request) -> Result<Response, Statu
         let _guard = flight_gate(&state.cache.inflight, &key).lock().await;
         Record::load(&state.meta, &key)?
             .ok_or(StatusCode::NOT_FOUND)?
-            .unpublish(state, hosted, revision, update)?;
+            .unpublish(state, hosted, revision, update)
+            .await?;
         return Ok(Json(json!({"ok":true})).into_response());
     }
     if let Some(tag) = tag {
@@ -306,8 +314,7 @@ async fn write(state: &ServingState, request: Request) -> Result<Response, Statu
         } else {
             record.package.tags.remove(tag).ok_or(StatusCode::NOT_FOUND)?;
         }
-        record.package.revise();
-        record.save(state, &key)?;
+        record.edit(state, &key).await?;
         return Ok(Json(json!({"ok":true})).into_response());
     }
     publish(state, index, hosted, name, key, body).await
@@ -325,6 +332,7 @@ async fn publish(
         .await
         .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
     let document: Publication = serde_json::from_slice(&body).map_err(|_| StatusCode::BAD_REQUEST)?;
+    let operation = format!("{key}:{}", Digest::of(&body).as_str());
     drop(body);
     if document.attachments.is_none() {
         return deprecate(state, &key, name, document.package).await;
@@ -342,14 +350,17 @@ async fn publish(
     let mut record = Record::load(&state.meta, &key)?.unwrap_or_default();
     let (version, manifest) = package.versions.into_iter().next().expect("one published version");
     if record.package.versions.contains_key(&version) {
-        return Err(StatusCode::CONFLICT);
+        crate::commit::retry(state, name, &operation, &bytes, record.blobs[&version].as_str()).await?;
+    } else {
+        record.package.name = package.name;
+        record.package.fields.extend(package.fields);
+        record.package.versions.insert(version.clone(), manifest);
+        record.package.tags.extend(package.tags);
+        record.package.revise();
+        record
+            .publish(state, index, hosted, &version, &bytes, &operation)
+            .await?;
     }
-    record.package.name = package.name;
-    record.package.fields.extend(package.fields);
-    record.package.versions.insert(version.clone(), manifest);
-    record.package.tags.extend(package.tags);
-    record.package.revise();
-    record.publish(state, index, hosted, &version, &bytes).await?;
     Ok((StatusCode::CREATED, Json(json!({"ok":true,"id":name}))).into_response())
 }
 
@@ -372,7 +383,6 @@ async fn deprecate(state: &ServingState, key: &str, name: &str, update: Package)
             manifest["deprecated"] = message.clone();
         }
     }
-    record.package.revise();
-    record.save(state, key)?;
+    record.edit(state, key).await?;
     Ok(Json(json!({"ok":true})).into_response())
 }

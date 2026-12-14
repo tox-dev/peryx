@@ -5,11 +5,15 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use peryx::config::{Config, from_toml};
 use peryx::server::{build_router, build_state, router_for};
 use peryx_core::Digest;
+use peryx_core::{NodeRole, TopologyConfig, TopologyMember, TopologyMode};
+use peryx_ha::{BlobWriteDurability, CommittedBlob, WriteDurability};
+use peryx_ha_distributed::{ConsensusMember, ConsensusPlan, DatacenterId, OwnershipGroup};
 use peryx_identity::{ArtifactDigest, RevocationReason, UserId};
 use peryx_storage::meta::CheckpointState;
 use rstest::rstest;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha512};
+use std::sync::Arc;
 use tempfile::TempDir;
 use tower::ServiceExt as _;
 use wiremock::matchers::{method, path};
@@ -374,20 +378,6 @@ async fn discovery_uses_the_virtual_route() {
     let bytes = request(&router, "GET", "/team/npm/+api", "", StatusCode::OK).await;
     let response: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(response["index"]["urls"]["registry"], "http://registry.test/team/npm/");
-}
-
-#[tokio::test]
-async fn plugin_rejects_distributed_installation() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut state = build_state(&config(&dir, "http://localhost", true)).unwrap();
-    let state = std::sync::Arc::get_mut(&mut state).unwrap();
-    let plugin = peryx_ecosystem_npm::registration();
-    let err = plugin
-        .distributed_runtime
-        .unwrap()
-        .install(&mut state.distributed_install_context().unwrap(), &[])
-        .unwrap_err();
-    assert!(err.contains("availability.mode"));
 }
 
 #[test]
@@ -841,4 +831,190 @@ async fn unpublish_requires_delete_grant_and_volatile_storage(#[case] volatile: 
     }
     let router = build_router(&settings).unwrap();
     request(&router, "DELETE", "/local/pkg/-rev/revision", "", StatusCode::FORBIDDEN).await;
+}
+
+struct MetadataDurability(bool);
+
+#[async_trait::async_trait]
+impl peryx_ha::MetadataWriteDurability for MetadataDurability {
+    async fn confirm_metadata(&self, write: peryx_ha::CommittedMetadata<'_>) -> WriteDurability {
+        assert_eq!(write.authority(), "npm:@org/pkg");
+        if self.0 || write.kind() == peryx_ha::OperationKind::Delete {
+            WriteDurability::Confirmed {
+                scope: peryx_core::BlobDurability::Filesystem,
+            }
+        } else {
+            WriteDurability::Unavailable
+        }
+    }
+}
+
+struct Durability(std::sync::atomic::AtomicBool);
+
+#[async_trait::async_trait]
+impl BlobWriteDurability for Durability {
+    async fn confirm(&self, write: CommittedBlob<'_>) -> WriteDurability {
+        assert_eq!(write.authority(), "npm:@org/pkg");
+        assert_eq!(write.digest(), &Digest::of(b"contents"));
+        assert_eq!(write.size(), 8);
+        assert!(write.commit().is_some());
+        if self.0.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            WriteDurability::Confirmed {
+                scope: write.evidence().scope(),
+            }
+        } else {
+            WriteDurability::Pending
+        }
+    }
+}
+
+#[rstest]
+#[case::dc(TopologyMode::Dc, true, "east", false)]
+#[case::ha(TopologyMode::Ha, true, "east", false)]
+#[case::pending(TopologyMode::Dc, false, "east", false)]
+#[case::wrong_home(TopologyMode::Ha, false, "west", false)]
+#[case::expired(TopologyMode::Ha, false, "east", true)]
+#[tokio::test]
+async fn journal_tracks_hosted_writes(
+    #[case] mode: TopologyMode,
+    #[case] confirmed: bool,
+    #[case] home: &str,
+    #[case] expired: bool,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut settings = config(&dir, "https://registry.example", true);
+    settings.indexes[1].tokens[0]
+        .actions
+        .insert(peryx_identity::Action::Delete);
+    let mut state = build_state(&settings).unwrap();
+    let app = Arc::get_mut(&mut state).unwrap();
+    peryx_ecosystem_npm::registration()
+        .distributed_runtime
+        .unwrap()
+        .install(&mut app.distributed_install_context().unwrap(), &[])
+        .unwrap();
+    let address = "http://127.0.0.1:4460/";
+    let plan = ConsensusPlan::new(
+        "east".into(),
+        true,
+        &[ConsensusMember {
+            datacenter: "east".into(),
+            address: address.into(),
+        }],
+        dir.path().join("raft/log.redb"),
+        "test".into(),
+        "test-token".into(),
+    )
+    .unwrap();
+    let node = plan.ignite(app.serving.meta.clone()).await.unwrap();
+    let mut capabilities = peryx_ha::AvailabilityCapabilities::default();
+    if mode == TopologyMode::Ha {
+        let mut group = OwnershipGroup::new((*node).clone(), DatacenterId(home.into()));
+        if expired {
+            group = group.with_clock(Arc::new(|| 1234));
+        }
+        capabilities.ownership = Some(Arc::new(group));
+    }
+    app.install_distributed_availability(peryx_ha::AvailabilityStateInstall {
+        role: NodeRole::Writer,
+        topology: TopologyConfig {
+            mode,
+            group: Some("test".into()),
+            members: vec![TopologyMember {
+                node: "primary".into(),
+                dc: "east".into(),
+                address: address.into(),
+                role: NodeRole::Writer,
+            }],
+            local_node: Some("primary".into()),
+        },
+        blobs: peryx_ha::BlobServices::new(None, Arc::new(Durability(confirmed.into())))
+            .with_metadata_durability(Arc::new(MetadataDurability(confirmed))),
+        analytics: Arc::new(peryx_ha_distributed::DistributedAnalyticsCompleteness),
+        capabilities,
+        authority_drainer: None,
+    })
+    .unwrap();
+    let router = router_for(state.clone(), Router::new());
+    let path = "/local/@org%2fpkg";
+    let status = if confirmed {
+        StatusCode::CREATED
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    };
+    request(&router, "PUT", path, &publish("@org/pkg", "1.0.0").to_string(), status).await;
+    let journal = state.serving.meta.journal_after(0, 10).unwrap();
+    if expired || home != "east" {
+        assert!(journal.is_empty());
+        request(&router, "GET", path, "", StatusCode::NOT_FOUND).await;
+        return;
+    }
+    assert_eq!(journal.len(), 1);
+    assert_eq!(
+        state
+            .serving
+            .meta
+            .quota_usage("local")
+            .unwrap()
+            .artifact_bytes
+            .committed,
+        8
+    );
+    if !confirmed {
+        request(
+            &router,
+            "PUT",
+            path,
+            &publish("@org/pkg", "1.0.0").to_string(),
+            StatusCode::CREATED,
+        )
+        .await;
+        assert_eq!(state.serving.meta.journal_after(0, 10).unwrap().len(), 1);
+    }
+    assert_eq!(journal[0].blobs[0].sha256, Digest::of(b"contents").as_str());
+    let key = journal[0].mutations[0].key();
+    assert_eq!(key, "npm:hosted/local/@org/pkg");
+    let keys = [key.to_owned(), "other:key".to_owned()];
+    let driver = state.replicated_apply_drivers().next().unwrap();
+    assert_eq!(
+        driver.apply_replicated_changes(&state.serving, &keys).unwrap(),
+        [key].into()
+    );
+    request(
+        &router,
+        "PUT",
+        "/local/-/package/@org%2fpkg/dist-tags/beta",
+        r#""1.0.0""#,
+        if confirmed {
+            StatusCode::OK
+        } else {
+            StatusCode::SERVICE_UNAVAILABLE
+        },
+    )
+    .await;
+    let doc: Value = serde_json::from_slice(&request(&router, "GET", path, "", StatusCode::OK).await).unwrap();
+    let rev = doc["_rev"].as_str().unwrap();
+    request(&router, "DELETE", &format!("{path}/-rev/{rev}"), "", StatusCode::OK).await;
+    let journal = state.serving.meta.journal_after(1, 10).unwrap();
+    assert_eq!(journal.len(), 2);
+    assert!(
+        matches!(&journal[1].mutations[0],peryx_storage::meta::DriverMutation::Delete{key:deleted} if deleted==key)
+    );
+}
+
+#[tokio::test]
+async fn missing_blob_cannot_be_served_from_metadata_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = build_state(&config(&dir, "https://registry.example", true)).unwrap();
+    let router = router_for(state.clone(), Router::new());
+    request(
+        &router,
+        "PUT",
+        "/local/pkg",
+        &publish("pkg", "1.0.0").to_string(),
+        StatusCode::CREATED,
+    )
+    .await;
+    assert!(state.serving.blobs.delete(&Digest::of(b"contents")).await.unwrap());
+    request(&router, "GET", "/local/pkg/-/pkg-1.0.0.tgz", "", StatusCode::NOT_FOUND).await;
 }
