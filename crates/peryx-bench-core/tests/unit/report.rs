@@ -173,7 +173,7 @@ fn rows_format_measurements_and_absence() {
         ),
         (
             vec!["500 µs", "500 ms", "error"],
-            vec!["0.00x", "≈1.00x", "n/a"],
+            vec!["<0.01x", "≈1.00x", "n/a"],
             false,
             true,
             true,

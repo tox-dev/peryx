@@ -181,7 +181,12 @@ fn build_row(
                         ratio: if reference.is_finite() {
                             let approximate = anchor.is_some_and(|anchor| indistinguishable(summary, anchor));
                             let mark = if approximate { "\u{2248}" } else { "" };
-                            format!("{mark}{:.2}x", summary.median / reference)
+                            let ratio = summary.median / reference;
+                            if ratio > 0.0 && ratio < 0.005 {
+                                format!("{mark}<0.01x")
+                            } else {
+                                format!("{mark}{ratio:.2}x")
+                            }
                         } else {
                             "-".to_owned()
                         },
