@@ -16,3 +16,5 @@ Use the owner pages for setup and protocol reference:
 - [PyPI](/ecosystems/pypi/): Python
 
 The [activation contract](@/ecosystems/capabilities.md) defines selection, startup behavior, and unsupported features.
+See [ecosystem boundaries](@/contributing/ecosystem-boundaries.md) before adding an ecosystem or moving code between
+crates.

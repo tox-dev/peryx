@@ -8,7 +8,12 @@ weight = 5
 owners keep workloads, fixtures, command arguments, and result interpretation in their own crates.
 
 The PyPI workload and server adapters live in `crates/peryx-ecosystem-pypi/src/bench/`. The OCI workload lives in
-`crates/peryx-ecosystem-oci/src/bench/`. Each owner exposes its workload through a `peryx-bench-*` binary.
+`crates/peryx-ecosystem-oci/src/bench/`. Both expose their workloads through a `peryx-bench-*` binary.
+
+See the [PyPI](@/ecosystems/pypi/performance.md) and [OCI](@/ecosystems/oci/performance.md) results for comparisons with
+other servers. The [npm benchmarks](@/ecosystems/npm/performance.md) measure Peryx in process using
+`crates/peryx-ecosystem-npm/benches/registry.rs`. See [ecosystem boundaries](@/contributing/ecosystem-boundaries.md)
+when adding a workload or server adapter.
 
 ## Benchmark contracts
 

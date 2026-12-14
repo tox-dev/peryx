@@ -8,6 +8,17 @@ The npm benchmarks send requests through the in-process HTTP router. The read ca
 case uses a fresh store for each iteration. This separates registry time from npm startup, network latency and
 dependency resolution.
 
+## Comparing registries
+
+This suite measures Peryx alone. Timing another registry over HTTP would include network overhead for only one server.
+
+For a deployment comparison, run the [same locked install](@/ecosystems/npm/guides/ci-cache.md) against each registry.
+Point the same test URL at each server in turn so the lockfile keeps working. Use the same upstream and a fresh npm
+cache for every run. Measure the first install with an empty registry cache and the second with a warm registry cache.
+Check the request logs to confirm that both installs fetched the same tarballs through the intended registry. See
+[registry behavior](@/ecosystems/npm/registry-comparison.md) for differences that can change which server supplies a
+package.
+
 ## Benchmark setup
 
 From the repository root, run the Criterion suite in release mode.

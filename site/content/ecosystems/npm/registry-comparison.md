@@ -33,19 +33,32 @@ tarball references in the same journal as PyPI and OCI.
 
 ## Where registry behavior differs
 
-The comparisons below use published registry documentation. They describe migration choices and do not imply that the
-services were deployed for testing.
+The table compares documented behavior. The [npm performance results](@/ecosystems/npm/performance.md) cover Peryx
+alone.
 
-| Registry                                                                                                                     | Behavior to check                                                                                 | Consequence for a Peryx deployment                                                                                                 |
-| ---------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| [Verdaccio](https://www.verdaccio.org/docs/uplinks/)                                                                         | Uplinks can revalidate metadata, merge versions and serve tarballs from a separate host.          | Peryx refreshes a package after its TTL and accepts same-origin tarball URLs. Check CDN-backed sources before migration.           |
-| [Nexus Repository](https://help.sonatype.com/en/npm-registry.html)                                                           | A group presents ordered hosted and proxy members through one URL.                                | Keep one client URL and choose a hosted write target explicitly. Hosted packages take precedence over cached packages.             |
-| [Artifactory](https://docs.jfrog.com/artifactory/docs/virtual-repositories)                                                  | Virtual resolution can consult remote repositories for newer versions after a local hit.          | Peryx stops at the first package. Copy every private version needed by existing lockfiles.                                         |
-| [AWS CodeArtifact](https://docs.aws.amazon.com/codeartifact/latest/ug/npm-tags.html)                                         | An upstream can contribute tags to a merged set.                                                  | Recreate release channels on the hosted package. A missing tag never comes from a lower layer.                                     |
-| [Azure Artifacts](https://learn.microsoft.com/en-us/azure/devops/artifacts/concepts/upstream-sources)                        | A collaborator's install saves an upstream package to a feed.                                     | Verify offline readiness with a fresh client cache. A successful metadata lookup alone leaves the tarball cold.                    |
-| [GitLab](https://docs.gitlab.com/user/packages/package_registry/supported_functionality/)                                    | Misses can forward to a public registry. Removing a private package can expose a public namesake. | Protect private names before clients make their first request. Apply the same protection to any cached route clients use directly. |
-| [GitHub Packages](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-npm-registry) | Clients can route a scope to an organization registry.                                            | Check project and user `.npmrc` scope settings. A scope override can bypass the virtual URL.                                       |
-| [Gitea](https://docs.gitea.com/usage/packages/npm/)                                                                          | Its npm command set includes search, unpublish and tag management.                                | Grant deletion separately. Search covers hosted packages and cached metadata with a latest tag.                                    |
+| Registry                                                                                                                     | Behavior to check                                                                                   | Consequence for a Peryx deployment                                                                                                 |
+| ---------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| [Verdaccio](https://www.verdaccio.org/docs/uplinks/)                                                                         | Uplinks can revalidate metadata, merge versions and serve tarballs from a separate host.            | Peryx refreshes a package after its TTL and accepts same-origin tarball URLs. Check CDN-backed sources before migration.           |
+| [Nexus Repository](https://help.sonatype.com/en/npm-registry.html)                                                           | A group presents ordered hosted and proxy members through one URL.                                  | Keep one client URL and choose a hosted write target explicitly. Hosted packages take precedence over cached packages.             |
+| [Artifactory](https://docs.jfrog.com/artifactory/docs/local-repositories)                                                    | Priority Resolution limits metadata merging to priority repositories when they contain the package. | Peryx stops at the first hosted match. Check which versions your lockfiles need before migrating.                                  |
+| [AWS CodeArtifact](https://docs.aws.amazon.com/codeartifact/latest/ug/npm-tags.html)                                         | An upstream can contribute tags to a merged set.                                                    | Recreate release channels on the hosted package. A missing tag never comes from a lower layer.                                     |
+| [Azure Artifacts](https://learn.microsoft.com/en-us/azure/devops/artifacts/concepts/upstream-sources)                        | A collaborator's install saves an upstream package to a feed.                                       | Verify offline readiness with a fresh client cache. A successful metadata lookup alone leaves the tarball cold.                    |
+| [GitLab](https://docs.gitlab.com/user/packages/package_registry/supported_functionality/)                                    | Misses can forward to a public registry. Removing a private package can expose a public namesake.   | Protect private names before clients make their first request. Apply the same protection to any cached route clients use directly. |
+| [GitHub Packages](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-npm-registry) | Clients can route a scope to an organization registry.                                              | Check project and user `.npmrc` scope settings. A scope override can bypass the virtual URL.                                       |
+| [Gitea](https://docs.gitea.com/usage/packages/npm/)                                                                          | Its npm command set includes search, unpublish and tag management.                                  | Grant deletion separately. Search covers hosted packages and cached metadata with a latest tag.                                    |
+
+## Why a hosted package hides upstream versions
+
+Suppose you host `@team/widgets@1.0.0` and an upstream publishes `1.9.0` under the same name. If both versions appear in
+the metadata, npm can select the upstream release for `^1.0.0`. The npm driver applies
+[shadowing](@/core/repositories/indexes.md#shadowing) to the entire package name so that only your hosted releases can
+satisfy that range.
+
+Artifactory can give a local repository priority, but it can still merge versions from several priority repositories.
+Before switching,
+[compare the versions on both routes](@/ecosystems/npm/migration/artifactory-nexus.md#check-for-merged-versions). To
+protect a private name before the first publish or after the last version is removed,
+[reserve its scope](@/ecosystems/npm/reference/policy.md).
 
 ## Testing a migration
 

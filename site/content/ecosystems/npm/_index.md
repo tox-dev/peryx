@@ -19,6 +19,9 @@ Set `ecosystem = "npm"` on each npm index. Without an npm index, peryx installs 
 [index model](@/core/repositories/indexes.md) controls which indexes clients can reach. Each npm registry URL includes
 its route, for example `https://packages.example.org/npm/`.
 
+See [ecosystem boundaries](@/contributing/ecosystem-boundaries.md) for the division of work between the npm driver and
+shared crates.
+
 ## npm index roles
 
 - A **cached** index fetches metadata on demand. A request for a tarball fills the cache for that version.
@@ -47,3 +50,8 @@ index with a restricted layer, use `npm search` so peryx can check the caller's 
 - [Manage releases](@/ecosystems/npm/guides/publish.md) without breaking pinned installs.
 - [Choose an advisory source](@/ecosystems/npm/reference/settings.md) before enabling `npm audit`.
 - [Check a distributed publish](@/ecosystems/npm/reference/availability.md) after a timeout.
+
+## Comparing registries
+
+The [registry comparison](@/ecosystems/npm/registry-comparison.md) covers package resolution, tags and offline installs.
+The [npm benchmarks](@/ecosystems/npm/performance.md) measure Peryx alone.
