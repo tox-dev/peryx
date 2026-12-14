@@ -19,23 +19,23 @@ benchmarked = true
 [[baselines]]
 name = "memory copy"
 measures = "moving bytes between two buffers larger than L2"
-single = "24.4 GB/s ±1%"
-parallel = "24.7 GB/s ±2%"
+single = "18.8 GB/s ±6%"
+parallel = "20.5 GB/s ±6%"
 
 [[baselines]]
 name = "disk write"
 measures = "a sequential write to /home (SSD), flushed to the device"
-single = "4.8 GB/s ±2%"
-parallel = "5.5 GB/s ±2%"
+single = "4.4 GB/s ±3%"
+parallel = "5.1 GB/s ±5%"
 
 [[baselines]]
 name = "file read, warm"
 measures = "reading a file on /home (SSD) that the page cache already holds, as a warm registry does"
-single = "36.2 GB/s ±4%"
-parallel = "136.3 GB/s ±12%"
+single = "29.0 GB/s ±11%"
+parallel = "85.7 GB/s ±11%"
 
 [[baselines]]
 name = "minimal HTTP server"
 measures = "a 30 MB body over 127.0.0.1 from a server that only writes a buffer"
-single = "10.3 GB/s ±17%"
-parallel = "64.3 GB/s ±16%"
+single = "12.3 GB/s ±22%"
+parallel = "30.7 GB/s ±16%"

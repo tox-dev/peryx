@@ -4,10 +4,13 @@ description = "Compare Peryx and Verdaccio on locked npm installs, parallel CI, 
 weight = 2
 +++
 
-Verdaccio finished the first locked install in **261 ms**, compared with **299 ms** for Peryx. With a warm registry, the
-two servers were within 4 ms of each other and their ranges overlapped. Peryx served the cached TypeScript tarball about
-four times as fast as Verdaccio with eight parallel streams. The full install still took 237 ms on the second pass
-against the in-memory upstream.
+A cold `npm ci` took **274 ms** through Peryx and **275 ms** through Verdaccio. The ranges overlapped. With four
+simultaneous cold installs, Peryx finished in **297 ms** and Verdaccio in **321 ms**. With warm caches the two servers
+finished within 3 ms of each other for both client counts.
+
+Verdaccio served the first TypeScript tarball faster at **234 MB/s** versus **180 MB/s**. With eight warm streams, Peryx
+served **9,937 MB/s** versus **2,983 MB/s**. The [cache fill profile](#where-a-cold-download-spends-time) shows where
+Peryx spent time before the optimization.
 
 ## Compared registries
 
@@ -53,6 +56,33 @@ clients on loopback. A deployment over a 1 Gbit/s link has a ceiling of 125 MB/s
 
 {{<bench file="throughput" owner="npm" />}}
 
+## Where a cold download spends time
+
+We timed the TypeScript cache fill in eight separate `npm ci` runs on the
+[original implementation](https://github.com/gaborbernat/peryx/blob/8be27dba1e05e86f8141aee991cb34c40198e688/crates/peryx-ecosystem-npm/src/cache.rs).
+Each run started with an empty registry. The timer started just before the upstream tarball request, after metadata
+resolution, and stopped when Peryx saved the package record. The measurements include time waiting for other packages to
+write to the same store. They exclude sending the response to npm.
+
+| Step before optimization                    |  Median |        Range |
+| ------------------------------------------- | ------: | -----------: |
+| Fetch the tarball from the local fixture    |  6.2 ms |  0.8–12.0 ms |
+| Verify npm integrity and shasum             |  4.9 ms |   4.8–5.1 ms |
+| Compute a separate SHA-256 digest           |  1.6 ms |   1.6–1.7 ms |
+| Check revocation, stage and commit the blob | 18.1 ms | 14.8–27.0 ms |
+| Record placement and save package metadata  | 20.9 ms | 17.4–23.0 ms |
+| Whole cache fill                            | 52.0 ms | 44.2–57.1 ms |
+
+The median of each step can come from a different run.
+[Verdaccio's tarball handler](https://unpkg.com/@verdaccio/store@9.0.0-next-9.49/build/storage.js) streams data to the
+client while writing the cache. Peryx can reject a bad upstream digest before the client receives any bytes. It now
+shares the download buffer with the staging writer, so large writes can start during verification. It uses the writer's
+SHA-256 digest for the revocation check.
+
+When a lockfile sends the client straight to a tarball, Peryx can save the package metadata and the tarball location in
+one local transaction. That avoids writing the same package twice. A crash can require a
+[cache refill](@/ecosystems/npm/reference/availability.md#plan-for-an-upstream-outage).
+
 ## Metadata throughput
 
 Each row primes one package and checks its integrity field. Eight concurrent requests then fetch 1,000 package documents
@@ -64,12 +94,14 @@ version, so these rates describe small responses. For a larger document, see the
 
 ## Tail latency
 
-The client schedules 1,000 requests for warm TypeScript metadata at two-millisecond intervals. Each latency starts at
-the scheduled send time and ends after the response body arrives. This includes client scheduling delays. Each cell
-summarizes the per-round percentile.
+The client schedules 1,000 requests for warm TypeScript metadata at two-millisecond intervals. **Response** measures
+from the start of the HTTP request until the full body arrives. **Scheduled** starts at the intended send time, so a
+late wake-up in the load generator counts toward latency. Both rows use the same requests. Each cell summarizes the
+per-round percentile.
 
-At this request rate the p99 ranges overlap. The clearer difference is resource use. Peryx peaked at 83 MB of resident
-memory and Verdaccio at 194 MB, taking the median of each server's six peaks.
+At 500 requests per second the p99 response took **207 µs** through Peryx and **1,153 µs** through Verdaccio. Including
+scheduling delays puts the p99 at 1,829 µs and 2,377 µs respectively. Peryx peaked at 82 MB of resident memory and
+Verdaccio at 193 MB, taking the median of each server's six peaks.
 
 {{<bench file="load" owner="npm" />}}
 
