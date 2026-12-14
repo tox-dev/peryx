@@ -67,15 +67,16 @@ fn lookup(ctx: &IndexerCtx<'_>, position: usize, name: &str) -> Result<Option<Hi
             return Ok(None);
         }
         let summary = manifest["description"].as_str().map(str::to_owned);
-        let mut package = json!({"name":name,"version":version});
-        for field in [
-            "description",
-            "keywords",
-            "license",
-            "author",
-            "maintainers",
-            "deprecated",
-        ] {
+        let mut maintainers = Vec::new();
+        if let Some(people) = manifest["maintainers"].as_array() {
+            for person in people {
+                if let Some(username) = person["username"].as_str().or_else(|| person["name"].as_str()) {
+                    maintainers.push(json!({"username":username}));
+                }
+            }
+        }
+        let mut package = json!({"name":name,"version":version,"maintainers":maintainers});
+        for field in ["description", "keywords", "license", "author", "deprecated"] {
             if let Some(value) = manifest.get(field) {
                 package[field] = value.clone();
             }

@@ -1031,6 +1031,7 @@ async fn search_follows_hosted_precedence_and_protection() {
     let router = registry(&dir, &upstream.uri(), false);
     for name in ["internal", "external", "broken"] {
         let mut doc = package(name, "2.0.0", "https://example.test/file");
+        doc["versions"]["2.0.0"]["maintainers"] = json!([{"name":"alice"},{"username":"bob"},null]);
         if name == "broken" {
             doc["dist-tags"]["latest"] = json!("missing");
         }
@@ -1042,6 +1043,10 @@ async fn search_follows_hosted_precedence_and_protection() {
         request(&router, "GET", &format!("/remote/{name}"), "", StatusCode::OK).await;
     }
     let search = "/team/npm/-/v1/search?text=external&size=1&from=0&quality=0";
+    assert_eq!(
+        get_json(&router, search).await["objects"][0]["package"]["maintainers"],
+        json!([{"username":"alice"},{"username":"bob"}])
+    );
     assert_eq!(
         get_json(&router, search).await["objects"][0]["package"]["version"],
         "2.0.0"
@@ -1055,7 +1060,7 @@ async fn search_follows_hosted_precedence_and_protection() {
     let found = get_json(&router, "/team/npm/-/v1/search?text=private+Library").await;
     assert_eq!(
         found["objects"][0]["package"],
-        json!({"name":"external","version":"1.0.0","description":"Private library"})
+        json!({"name":"external","version":"1.0.0","description":"Private library","maintainers":[]})
     );
     assert_eq!(get_json(&router, global).await["results"][0]["type"], "uploaded");
     request(
