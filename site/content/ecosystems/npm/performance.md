@@ -1,33 +1,111 @@
 +++
 title = "Performance"
-description = "Measure metadata reads, tag resolution, cached downloads and fresh publishes."
+description = "Compare Peryx and Verdaccio on locked npm installs, parallel CI, tarball throughput and metadata latency."
 weight = 2
 +++
 
-The npm benchmarks send requests through the in-process HTTP router. The read cases use a populated store. The publish
-case uses a fresh store for each iteration. This separates registry time from npm startup, network latency and
-dependency resolution.
+Verdaccio finished the first locked install in **261 ms**, compared with **299 ms** for Peryx. With a warm registry, the
+two servers were within 4 ms of each other and their ranges overlapped. Peryx served the cached TypeScript tarball about
+four times as fast as Verdaccio with eight parallel streams. The full install still took 237 ms on the second pass
+against the in-memory upstream.
 
-## Comparing registries
+## Compared registries
 
-This suite measures Peryx alone. Timing another registry over HTTP would include network overhead for only one server.
+The same `npm ci` clients connect over loopback to a Peryx cached index, a Verdaccio proxy or the local upstream
+directly. The **direct** column shows how much work remains when you remove the proxy. It still includes HTTP, integrity
+checks, decompression and writing `node_modules` for installs. The upstream holds all packages in memory. These numbers
+measure proxy overhead and cache hits on one machine. A remote upstream adds network time on a miss.
 
-For a deployment comparison, run the [same locked install](@/ecosystems/npm/guides/ci-cache.md) against each registry.
-Point the same test URL at each server in turn so the lockfile keeps working. Use the same upstream and a fresh npm
-cache for every run. Measure the first install with an empty registry cache and the second with a warm registry cache.
-Check the request logs to confirm that both installs fetched the same tarballs through the intended registry. See
-[registry behavior](@/ecosystems/npm/registry-comparison.md) for differences that can change which server supplies a
-package.
+Each table shows the median of six rounds. Server order rotates so each server runs first twice. A ratio of `2x` means
+twice the Peryx value. Lower times and higher rates are better. Green cells include results whose ranges overlap the
+fastest result. Hover over a cell to see its range. The file `site/data/ecosystems/npm/bench/report.toml` contains every
+sample.
 
-## Benchmark setup
+## Locked installs
 
-From the repository root, run the Criterion suite in release mode.
+The runner downloads five pinned tarballs from npm before timing starts and checks each SHA-512 digest. It serves one
+version per package with minimal metadata. The lockfile pins TypeScript 5.9.3, Lodash 4.17.21, Prettier 3.6.2, React
+19.2.0 and `@types/estree` 1.0.8. Only the registry URL changes between clients.
+
+Each round starts a fresh server with an empty store. The first install fills the registry cache. The second uses a new
+project directory and an empty npm cache against the same server. The runner rejects a warm install if the proxy asks
+the fixture for package data again. Both passes disable lifecycle scripts, funding messages and audit requests.
+
+{{<bench file="install" owner="npm" />}}
+
+## Concurrent CI
+
+Four clients install the same lockfile at once, each with a separate npm cache. The timer stops when the last client
+finishes. The cold pass measures a burst against an empty registry. The warm pass repeats the burst with four fresh
+clients.
+
+{{<bench file="parallel" owner="npm" />}}
+
+## Tarball throughput
+
+The HTTP client fetches the TypeScript tarball once through an empty cache and verifies its digest. Each warm row
+transfers 32 copies, first sequentially and then with eight downloads in flight. The client checks every copy against
+the first. Rates use compressed bytes and decimal MB/s.
+
+The order reverses after the first download. On a miss Peryx fetches the whole tarball, verifies its digest and commits
+it to storage before replying. A hit reads the stored bytes. The eight-stream figure is the combined rate across all
+clients on loopback. A deployment over a 1 Gbit/s link has a ceiling of 125 MB/s before protocol overhead.
+
+{{<bench file="throughput" owner="npm" />}}
+
+## Metadata throughput
+
+Each row primes one package and checks its integrity field. Eight concurrent requests then fetch 1,000 package documents
+in total. The scoped request uses `@types%2festree`. The unscoped request uses `typescript`. Both documents have one
+version, so these rates describe small responses. For a larger document, see the
+[100-version case](#in-process-benchmarks).
+
+{{<bench file="endpoints" owner="npm" />}}
+
+## Tail latency
+
+The client schedules 1,000 requests for warm TypeScript metadata at two-millisecond intervals. Each latency starts at
+the scheduled send time and ends after the response body arrives. This includes client scheduling delays. Each cell
+summarizes the per-round percentile.
+
+At this request rate the p99 ranges overlap. The clearer difference is resource use. Peryx peaked at 83 MB of resident
+memory and Verdaccio at 194 MB, taking the median of each server's six peaks.
+
+{{<bench file="load" owner="npm" />}}
+
+## Benchmark host
+
+The runner samples the server process tree every 200 ms during the two-second latency test. Shorter workloads can finish
+before the first sample. CPU time and peak resident memory exclude npm and the upstream. The direct column has no
+separate proxy process.
+
+{{<machine file="ecosystems/npm/bench/machine.toml" />}}
+
+## Reproducing
+
+Run from the repository root with Node.js 26.13.1, npm 11.20.0 and Rust 1.98.1. Put Verdaccio's own executable first on
+`PATH` because its CLI dependency also installs a command called `verdaccio`.
+
+```shell
+npm install --prefix .tox/bench/npm --ignore-scripts --no-audit --no-fund verdaccio@7.2.0
+export PATH="$PWD/.tox/bench/npm/node_modules/verdaccio/bin:$PATH"
+verdaccio --version
+cargo run --locked --profile bench -p peryx-ecosystem-npm --features bench --bin peryx-bench-npm -- \
+  --rounds 6 --scratch "$PWD/.tox/bench/scratch" \
+  --machine-report .tox/bench/machine.toml --report .tox/bench/report.toml
+```
+
+Use `--only peryx,verdaccio` to omit the direct baseline. For a closer estimate of build times on your network,
+[repeat the locked install with your own project](@/ecosystems/npm/guides/ci-cache.md).
+
+## In-process benchmarks
+
+Criterion measures the Peryx router separately from the HTTP comparison. The publish case uses a fresh store for each
+iteration. The read cases use a populated store.
 
 ```shell
 cargo bench -p peryx-ecosystem-npm --bench registry -- --sample-size 10 --measurement-time 1 --warm-up-time 1
 ```
-
-## Local results
 
 Criterion reported these central estimates on Linux x86-64 with an AMD Ryzen 9 9950X3D2 and Rust 1.98.1. Compare changes
 on the same machine and filesystem, especially for publishes that commit to disk.
@@ -39,7 +117,3 @@ on the same machine and filesystem, especially for publishes that commit to disk
 | Cached metadata for 100 versions              |           107 µs |
 | Cached 64 KiB tarball through a virtual index |          99.9 µs |
 | Fresh 64 KiB publish through a virtual index  |          24.3 ms |
-
-The cached download excludes the first upstream fetch. To measure what a build worker experiences,
-[install a locked project](@/ecosystems/npm/guides/ci-cache.md) twice with separate npm caches and compare the server
-requests.

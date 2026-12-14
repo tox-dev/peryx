@@ -54,4 +54,5 @@ index with a restricted layer, use `npm search` so peryx can check the caller's 
 ## Comparing registries
 
 The [registry comparison](@/ecosystems/npm/registry-comparison.md) covers package resolution, tags and offline installs.
-The [npm benchmarks](@/ecosystems/npm/performance.md) measure Peryx alone.
+The [npm benchmarks](@/ecosystems/npm/performance.md) compare Peryx and Verdaccio on install time, throughput and
+latency.

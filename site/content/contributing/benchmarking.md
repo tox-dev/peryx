@@ -7,13 +7,13 @@ weight = 5
 `peryx-bench-core` owns neutral measurements and reports. `peryx-bench` owns neutral execution and comparison. Ecosystem
 owners keep workloads, fixtures, command arguments, and result interpretation in their own crates.
 
-The PyPI workload and server adapters live in `crates/peryx-ecosystem-pypi/src/bench/`. The OCI workload lives in
-`crates/peryx-ecosystem-oci/src/bench/`. Both expose their workloads through a `peryx-bench-*` binary.
+Each owner keeps its comparison suite in `src/bench/` and exposes a `peryx-bench-*` binary. See the
+[npm](@/ecosystems/npm/performance.md), [PyPI](@/ecosystems/pypi/performance.md) and
+[OCI](@/ecosystems/oci/performance.md) results for comparisons with other servers. Check
+[ecosystem boundaries](@/contributing/ecosystem-boundaries.md) when adding a workload or server adapter.
 
-See the [PyPI](@/ecosystems/pypi/performance.md) and [OCI](@/ecosystems/oci/performance.md) results for comparisons with
-other servers. The [npm benchmarks](@/ecosystems/npm/performance.md) measure Peryx in process using
-`crates/peryx-ecosystem-npm/benches/registry.rs`. See [ecosystem boundaries](@/contributing/ecosystem-boundaries.md)
-when adding a workload or server adapter.
+Pass `--machine-report PATH` to save the host measurements alongside your results without replacing the shared
+documentation profile.
 
 ## Benchmark contracts
 
@@ -49,6 +49,8 @@ during setup. A pacing sleep is valid when elapsed time is part of the workload.
 Inspect an ecosystem benchmark command or run one target:
 
 ```shell
+cargo run -p peryx-ecosystem-npm --features bench --bin peryx-bench-npm -- --help
+cargo bench --locked -p peryx-ecosystem-npm --bench registry
 cargo run -p peryx-ecosystem-pypi --features bench --bin peryx-bench-pypi -- --help
 cargo bench --locked -p peryx-ecosystem-pypi --bench parse
 cargo run -p peryx-ecosystem-oci --features bench --bin peryx-bench-oci -- --help

@@ -33,8 +33,8 @@ tarball references in the same journal as PyPI and OCI.
 
 ## Where registry behavior differs
 
-The table compares documented behavior. The [npm performance results](@/ecosystems/npm/performance.md) cover Peryx
-alone.
+The table compares documented behavior. See the [npm benchmarks](@/ecosystems/npm/performance.md) for measured install
+times and throughput with Peryx and Verdaccio.
 
 | Registry                                                                                                                     | Behavior to check                                                                                   | Consequence for a Peryx deployment                                                                                                 |
 | ---------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |

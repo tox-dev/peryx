@@ -1,0 +1,41 @@
+[host]
+model = "System Product Name"
+cpu = "AMD Ryzen 9 9950X3D2 16-Core Processor"
+architecture = "x86_64"
+cores = "32 logical / 16 physical"
+memory = "60 GB"
+os = "Linux (Fedora Linux 45)"
+kernel = "7.3.6-300.fc45.x86_64"
+
+[[volumes]]
+role = "benchmark scratch: every server's store and cache; the checkout the peryx binary is built and run from"
+mount = "/home"
+file_system = "btrfs"
+kind = "SSD"
+size = "4.1 TB"
+removable = false
+benchmarked = true
+
+[[baselines]]
+name = "memory copy"
+measures = "moving bytes between two buffers larger than L2"
+single = "24.4 GB/s ±1%"
+parallel = "24.7 GB/s ±2%"
+
+[[baselines]]
+name = "disk write"
+measures = "a sequential write to /home (SSD), flushed to the device"
+single = "4.8 GB/s ±2%"
+parallel = "5.5 GB/s ±2%"
+
+[[baselines]]
+name = "file read, warm"
+measures = "reading a file on /home (SSD) that the page cache already holds, as a warm registry does"
+single = "36.2 GB/s ±4%"
+parallel = "136.3 GB/s ±12%"
+
+[[baselines]]
+name = "minimal HTTP server"
+measures = "a 30 MB body over 127.0.0.1 from a server that only writes a buffer"
+single = "10.3 GB/s ±17%"
+parallel = "64.3 GB/s ±16%"
