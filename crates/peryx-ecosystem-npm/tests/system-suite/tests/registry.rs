@@ -334,6 +334,11 @@ async fn revocation_blocks_an_existing_tarball() {
         )
         .unwrap();
     request(&router, "GET", url, "", StatusCode::FORBIDDEN).await;
+    assert!(browse_package(&state, "pkg").await.is_none());
+    assert_eq!(
+        get_json(&router, "/+ui/browse?index=local").await["sections"][0]["rows"],
+        json!([])
+    );
     assert_eq!(get_json(&router, "/local/-/v1/search?text=pkg").await["total"], 0);
 }
 
@@ -1111,6 +1116,10 @@ async fn search_follows_hosted_precedence_and_protection() {
             .await;
         request(&router, "GET", &format!("/remote/{name}"), "", StatusCode::OK).await;
     }
+    let listing = get_json(&router, "/+ui/browse?index=team%2Fnpm").await;
+    let rows = listing["sections"][0]["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["cells"][0]["text"], "external");
     assert_eq!(get_json(&router, "/team/npm/-/v1/search?text=null").await["total"], 0);
     let search = "/team/npm/-/v1/search?text=external&size=1&from=0&quality=0";
     assert_eq!(
@@ -1407,6 +1416,11 @@ async fn provenance_binds_the_scoped_name_and_tarball() {
                 format!("http://registry.test{proof}")
             );
             assert_eq!(get_json(&router, proof).await["attestations"][0]["bundle"], bundle);
+            let page = get_json(&router, "/+ui/browse?index=local&package=%40org%2Fpkg").await;
+            assert_eq!(
+                page["sections"][0]["entries"][2]["href"],
+                "/local/-/npm/v1/attestations/@org/pkg@1.0.0"
+            );
         }
         statement["subject"][0]["digest"]["sha512"] = json!(hex::encode(Sha512::digest(b"contents")));
     }
@@ -1566,8 +1580,14 @@ async fn browse_respects_layer_access(#[case] public: bool) {
         assert_eq!(cells[0].text, "@team/widgets");
         assert_eq!(cells[1].text, "1.0.0");
         assert_eq!(
-            get_json(&router, cells[0].href.as_ref().unwrap()).await["name"],
-            "@team/widgets"
+            cells[0].href.as_deref(),
+            Some("/browse?index=team%2Fnpm&package=%40team%2Fwidgets")
+        );
+        let detail = get_json(&router, "/+ui/browse?index=team%2Fnpm&package=%40team%2Fwidgets").await;
+        assert_eq!(detail["command"], "npm install @team/widgets@1.0.0");
+        assert_eq!(
+            detail["sections"][0]["entries"][0]["href"],
+            "/team/npm/@team/widgets/-/widgets-1.0.0.tgz"
         );
         state
             .serving
@@ -1578,6 +1598,16 @@ async fn browse_respects_layer_access(#[case] public: bool) {
             browse().await,
             Err(peryx_driver::serving::BrowseError::Internal(_))
         ));
+        request(
+            &router,
+            "GET",
+            "/+ui/browse?index=team%2Fnpm",
+            "",
+            StatusCode::INTERNAL_SERVER_ERROR,
+        )
+        .await;
+    } else {
+        assert!(browse_package(&state, "@team%2Fwidgets").await.is_none());
     }
 }
 
@@ -1727,6 +1757,11 @@ async fn cached_older_release_counts_as_local_and_refills_after_blob_loss() {
         .delete_artifact_placement(Digest::of(b"contents").as_str())
         .unwrap();
     state.serving.bump_search_epoch();
+    let detail = "/+ui/browse?index=remote&package=pkg&version=1.0.0";
+    assert_eq!(
+        get_json(&router, detail).await["badges"][1]["label"],
+        "location unknown"
+    );
     let copy = "/local/+search?q=copy&availability=local";
     assert_eq!(get_json(&router, copy).await["total"], 0);
     assert_eq!(get_json(&router, search).await["total"], 0);
@@ -1734,6 +1769,7 @@ async fn cached_older_release_counts_as_local_and_refills_after_blob_loss() {
     let latest = "/remote/pkg/-/pkg-2.0.0.tgz";
     assert_eq!(request(&router, "GET", latest, "", StatusCode::OK).await, "contents");
     assert_eq!(get_json(&router, copy).await["total"], 1);
+    assert_eq!(get_json(&router, detail).await["badges"][1]["label"], "local");
     assert_eq!(request(&router, "GET", path, "", StatusCode::OK).await, "contents");
 }
 
@@ -1926,6 +1962,82 @@ async fn search_recovers_when_missing_versions_exceed_the_tracking_limit() {
     )
     .await;
     assert_eq!(get_json(&router, search).await["total"], 1);
+}
+
+async fn browse_package(state: &peryx_driver::AppState, name: &str) -> Option<peryx_core::BrowsePage> {
+    let access = peryx_driver::access::ReadAccess::from_headers(&state.serving, &axum::http::HeaderMap::new());
+    state
+        .driver_set()
+        .get_browse(&peryx_ecosystem_npm::ECOSYSTEM)
+        .unwrap()
+        .browse(peryx_driver::serving::BrowseRequest {
+            state: state.serving.clone(),
+            position: 2,
+            raw_query: format!("package={name}"),
+            access: &access,
+            base: None,
+        })
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn browse_cached_release_without_latest() {
+    let dir = tempfile::tempdir().unwrap();
+    let upstream = MockServer::start().await;
+    let router = registry(&dir, &upstream.uri(), false);
+    let mut doc = package("widgets", "2.0.0", "https://example.test/file");
+    doc["versions"]["1.0.0"] = package("widgets", "1.0.0", "https://example.test/file")["versions"]["1.0.0"].take();
+    doc["dist-tags"] = json!({"next":"2.0.0"});
+    doc["readme"] = json!("# Widgets\n\n<script>bad()</script>");
+    doc["versions"]["2.0.0"]["dependencies"] = json!({"react":"^19"});
+    Mock::given(path("/widgets"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(doc))
+        .expect(1)
+        .mount(&upstream)
+        .await;
+    get_json(&router, "/remote/widgets").await;
+    let listing = get_json(&router, "/+ui/browse?index=remote").await;
+    assert_eq!(listing["sections"][0]["rows"][0]["cells"][1]["text"], "2.0.0");
+    let detail = get_json(&router, "/+ui/browse?index=remote&package=widgets").await;
+    assert_eq!(detail["badges"][0]["label"], "cached");
+    assert_eq!(detail["badges"][1]["label"], "metadata only");
+    assert_eq!(detail["subtitle"], "2.0.0");
+    let first = get_json(&router, "/+ui/browse?index=remote&package=widgets&version=1.0.0").await;
+    assert_eq!(first["command"], "npm install widgets@1.0.0");
+    assert_eq!(detail["sections"][1]["rows"][0]["cells"][1]["text"], "next");
+    assert_eq!(detail["sections"][2]["entries"][0]["value"], "^19");
+    let html = detail["sections"][3]["html"].as_str().unwrap();
+    assert!(html.contains("<h1>Widgets</h1>"));
+    assert!(!html.contains("script"));
+    for query in [
+        "package=widgets&version=9",
+        "package=missing",
+        "package=widgets%2Fother",
+        "package=internal",
+    ] {
+        request(
+            &router,
+            "GET",
+            &format!("/+ui/browse?index=team%2Fnpm&{query}"),
+            "",
+            StatusCode::NOT_FOUND,
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn npm_browse_dispatch_rejects_unrelated_routes() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = build_state(&config(&dir, "https://example.test", true)).unwrap();
+    let driver = peryx_ecosystem_npm::registration().browse.unwrap();
+    for uri in ["/+ui/project?index=local", "/+ui/browse?index=other"] {
+        let response = driver
+            .dispatch(state.clone(), Request::builder().uri(uri).body(Body::empty()).unwrap())
+            .await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
 }
 
 #[tokio::test]

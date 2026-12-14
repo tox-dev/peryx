@@ -35,7 +35,7 @@ pub fn registration() -> PluginRegistration {
         client_discovery: Some(&Npm),
         openapi: &Npm,
         auth: None,
-        browse: None,
+        browse: Some(&Npm),
         snippets: Some(&Npm),
         metadata_migration: None,
         operator_jobs: &[],

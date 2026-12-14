@@ -40,6 +40,8 @@ peryx-policy.workspace = true
 peryx-search.workspace = true
 peryx-storage.workspace = true
 peryx-upstream.workspace = true
+ammonia = "4.2"
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 anyhow.workspace = true
 async-trait.workspace = true
 axum.workspace = true

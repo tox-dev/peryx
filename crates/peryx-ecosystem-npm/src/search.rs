@@ -6,7 +6,7 @@ use axum::http::{StatusCode, Uri};
 use axum::response::{IntoResponse as _, Response};
 use peryx_core::{BrowseCell, BrowsePage, BrowseRow, BrowseSection};
 use peryx_driver::ServingState;
-use peryx_driver::serving::{BrowseDriver, BrowseError, BrowseRequest, ClientDiscovery};
+use peryx_driver::serving::{BrowseDriver, BrowseError, BrowseRequest};
 use peryx_identity::{Action, ArtifactDigest, BasicCredentials};
 use peryx_index::{IndexKind, composed_indexes, leaf_order};
 use peryx_policy::PolicyAction;
@@ -19,6 +19,8 @@ use serde_json::{Value, json};
 
 use crate::store::{Record, key};
 use crate::{ECOSYSTEM, Npm};
+
+mod browse;
 
 fn names(ctx: &IndexerCtx<'_>, position: usize) -> Result<BTreeSet<String>, SearchError> {
     let mut names = BTreeSet::new();
@@ -80,7 +82,14 @@ impl Catalog {
         package.tags.retain(|tag, _| tag == "latest");
         let latest = package.tags.get("latest");
         package.time.retain(|version, _| Some(version) == latest);
-        package.versions.retain(|version, _| Some(version) == latest);
+        let display = latest.cloned().or_else(|| {
+            package
+                .versions
+                .keys()
+                .max_by_key(|v| semver::Version::parse(v).ok())
+                .cloned()
+        });
+        package.versions.retain(|version, _| Some(version) == display.as_ref());
         for fields in package.versions.values_mut().filter_map(Value::as_object_mut) {
             fields.retain(|key, _| {
                 matches!(
@@ -99,15 +108,14 @@ impl Catalog {
         Ok(Some(record))
     }
 
-    fn lookup(
+    fn resolve(
         &self,
         ctx: &IndexerCtx<'_>,
         position: usize,
         name: &str,
-        include_placement: bool,
-    ) -> Result<Option<Hit>, SearchError> {
+        full: bool,
+    ) -> Result<Option<(Arc<Record>, bool)>, SearchError> {
         let composed = composed_indexes(ctx.indexes, position);
-        let index = ctx.index_at(position);
         for leaf in leaf_order(ctx.indexes, &[position]) {
             let source = ctx.index_at(leaf);
             let cached = matches!(source.kind, IndexKind::Cached { .. });
@@ -119,7 +127,17 @@ impl Catalog {
                     return Ok(None);
                 }
             }
-            let Some(record) = self.load(ctx, &key(source, name))? else {
+            let key = key(source, name);
+            let record = if full {
+                ctx.meta
+                    .get_driver_value(&key)?
+                    .map(|raw| serde_json::from_slice(&raw))
+                    .transpose()?
+                    .map(Arc::new)
+            } else {
+                self.load(ctx, &key)?
+            };
+            let Some(record) = record else {
                 continue;
             };
             if cached
@@ -131,64 +149,79 @@ impl Catalog {
             {
                 continue;
             }
-            let Some(version) = record.package.tags.get("latest") else {
-                return Ok(None);
-            };
-            let Some(manifest) = record.package.versions.get(version) else {
-                return Ok(None);
-            };
-            if let Some(digest) = record.blobs.get(version)
-                && revoked(ctx, digest)?
-            {
-                return Ok(None);
-            }
-            let available_locally = include_placement && available_locally(self, ctx, &record, &composed)?;
-            let summary = manifest["description"].as_str().map(str::to_owned);
-            let mut maintainers = Vec::new();
-            if let Some(people) = manifest["maintainers"].as_array() {
-                for person in people {
-                    if let Some(username) = person["username"].as_str().or_else(|| person["name"].as_str()) {
-                        maintainers.push(json!({"username":username}));
-                    }
-                }
-            }
-            let mut package = json!({"name":name,"version":version,"maintainers":maintainers});
-            if let Some(date) = record.package.time.get(version).and_then(Value::as_str) {
-                package["date"] = date.into();
-            }
-            for field in ["description", "keywords", "license", "author", "deprecated"] {
-                if let Some(value) = manifest.get(field) {
-                    package[field] = value.clone();
-                }
-            }
-            return Ok(Some(Hit {
-                document: SearchDocument {
-                    display_label: name.into(),
-                    resource_key: name.into(),
-                    route: index.route.clone(),
-                    index: index.name.clone(),
-                    ecosystem: ECOSYSTEM.as_str().into(),
-                    source: if cached {
-                        ContentSource::Cached
-                    } else {
-                        ContentSource::Uploaded
-                    },
-                    available_locally,
-                    text: format!(
-                        "{name} {} {}",
-                        summary.as_deref().unwrap_or_default(),
-                        manifest
-                            .get("keywords")
-                            .filter(|value| !value.is_null())
-                            .map(ToString::to_string)
-                            .unwrap_or_default()
-                    ),
-                    summary,
-                },
-                package,
-            }));
+            return Ok(Some((record, cached)));
         }
         Ok(None)
+    }
+
+    fn lookup(
+        &self,
+        ctx: &IndexerCtx<'_>,
+        position: usize,
+        name: &str,
+        include_placement: bool,
+    ) -> Result<Option<Hit>, SearchError> {
+        let composed = composed_indexes(ctx.indexes, position);
+        let index = ctx.index_at(position);
+        let Some((record, cached)) = self.resolve(ctx, position, name, false)? else {
+            return Ok(None);
+        };
+        let Some(version) = record.package.tags.get("latest") else {
+            return Ok(None);
+        };
+        let Some(manifest) = record.package.versions.get(version) else {
+            return Ok(None);
+        };
+        if let Some(digest) = record.blobs.get(version)
+            && revoked(ctx, digest)?
+        {
+            return Ok(None);
+        }
+        let available_locally = include_placement && available_locally(self, ctx, &record, &composed)?;
+        let summary = manifest["description"].as_str().map(str::to_owned);
+        let mut maintainers = Vec::new();
+        if let Some(people) = manifest["maintainers"].as_array() {
+            for person in people {
+                if let Some(username) = person["username"].as_str().or_else(|| person["name"].as_str()) {
+                    maintainers.push(json!({"username":username}));
+                }
+            }
+        }
+        let mut package = json!({"name":name,"version":version,"maintainers":maintainers});
+        if let Some(date) = record.package.time.get(version).and_then(Value::as_str) {
+            package["date"] = date.into();
+        }
+        for field in ["description", "keywords", "license", "author", "deprecated"] {
+            if let Some(value) = manifest.get(field) {
+                package[field] = value.clone();
+            }
+        }
+        Ok(Some(Hit {
+            document: SearchDocument {
+                display_label: name.into(),
+                resource_key: name.into(),
+                route: index.route.clone(),
+                index: index.name.clone(),
+                ecosystem: ECOSYSTEM.as_str().into(),
+                source: if cached {
+                    ContentSource::Cached
+                } else {
+                    ContentSource::Uploaded
+                },
+                available_locally,
+                text: format!(
+                    "{name} {} {}",
+                    summary.as_deref().unwrap_or_default(),
+                    manifest
+                        .get("keywords")
+                        .filter(|value| !value.is_null())
+                        .map(ToString::to_string)
+                        .unwrap_or_default()
+                ),
+                summary,
+            },
+            package,
+        }))
     }
 }
 
@@ -354,14 +387,76 @@ pub async fn search(
 }
 
 #[async_trait::async_trait]
+impl peryx_driver::serving::EcosystemBrowse for Npm {
+    fn paths(&self) -> &'static [&'static str] {
+        &["/+ui/browse"]
+    }
+
+    async fn dispatch(&self, state: Arc<peryx_driver::AppState>, request: axum::extract::Request) -> Response {
+        if request.uri().path() != "/+ui/browse" {
+            return StatusCode::NOT_FOUND.into_response();
+        }
+        let raw_query = request.uri().query().unwrap_or_default();
+        let position = url::form_urlencoded::parse(raw_query.as_bytes())
+            .find(|(key, _)| key == "index")
+            .and_then(|(_, route)| {
+                state
+                    .serving
+                    .indexes
+                    .iter()
+                    .position(|index| index.route == route && index.ecosystem == ECOSYSTEM)
+            });
+        let Some(position) = position else {
+            return StatusCode::NOT_FOUND.into_response();
+        };
+        let access = peryx_driver::access::ReadAccess::for_request(&state.serving, request.headers());
+        match self
+            .browse(BrowseRequest {
+                state: state.serving.clone(),
+                position,
+                raw_query: raw_query.to_owned(),
+                access: &access,
+                base: None,
+            })
+            .await
+        {
+            Ok(Some(page)) => ([(axum::http::header::CACHE_CONTROL, "no-store")], Json(page)).into_response(),
+            Ok(None) => StatusCode::NOT_FOUND.into_response(),
+            Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        }
+    }
+}
+
+#[async_trait::async_trait]
 impl BrowseDriver for Npm {
     async fn browse(&self, request: BrowseRequest<'_>) -> Result<Option<BrowsePage>, BrowseError> {
+        let raw_query = request.raw_query;
         let access = request.access.clone();
         let state = request.state;
         let position = request.position;
         tokio::task::spawn_blocking(move || {
             let ctx = state.indexer_ctx();
             let index = ctx.index_at(position);
+            let query = url::form_urlencoded::parse(raw_query.as_bytes())
+                .into_owned()
+                .collect::<HashMap<_, _>>();
+            if let Some(name) = query.get("package") {
+                if crate::package::parse_path(name) != Some((name, ""))
+                    || access
+                        .authorize_read(&state, position, peryx_identity::ResourceMatch::Pattern(name))
+                        .is_err()
+                {
+                    return Ok(None);
+                }
+                return browse::package(
+                    catalog(&state),
+                    &ctx,
+                    position,
+                    name,
+                    query.get("version").map(String::as_str),
+                )
+                .map_err(browse_error);
+            }
             let mut rows = Vec::new();
             for name in names(&ctx, position).map_err(browse_error)? {
                 if access
@@ -370,14 +465,21 @@ impl BrowseDriver for Npm {
                 {
                     continue;
                 }
-                let Some(hit) = catalog(&state)
-                    .lookup(&ctx, position, &name, false)
+                let Some((record, _)) = catalog(&state)
+                    .resolve(&ctx, position, &name, false)
                     .map_err(browse_error)?
                 else {
                     continue;
                 };
-                let mut href = Self.client_endpoint(&index.route);
-                peryx_core::url_encoding::push_component(&mut href, &name);
+                let Some((version, manifest)) = record.package.versions.first_key_value() else {
+                    continue;
+                };
+                if let Some(digest) = record.blobs.get(version)
+                    && revoked(&ctx, digest).map_err(browse_error)?
+                {
+                    continue;
+                }
+                let href = browse::url(&index.route, &name);
                 rows.push(BrowseRow {
                     cells: vec![
                         BrowseCell {
@@ -386,12 +488,12 @@ impl BrowseDriver for Npm {
                             code: true,
                         },
                         BrowseCell {
-                            text: hit.package["version"].as_str().expect("latest tag").to_owned(),
+                            text: version.clone(),
                             code: true,
                             href: None,
                         },
                         BrowseCell {
-                            text: hit.document.summary.unwrap_or_default(),
+                            text: manifest["description"].as_str().unwrap_or_default().to_owned(),
                             ..BrowseCell::default()
                         },
                     ],
@@ -402,9 +504,9 @@ impl BrowseDriver for Npm {
                 title: index.name.clone(),
                 sections: vec![BrowseSection::Table {
                     heading: "Packages".into(),
-                    columns: vec!["Package".into(), "Latest".into(), "Description".into()],
+                    columns: vec!["Package".into(), "Version".into(), "Description".into()],
                     rows,
-                    empty: "No packages with a latest tag.".into(),
+                    empty: "No packages to display.".into(),
                 }],
                 ..BrowsePage::default()
             }))
