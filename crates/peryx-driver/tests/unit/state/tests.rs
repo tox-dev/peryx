@@ -431,7 +431,7 @@ fn test_an_empty_blob_commit_rebuilds_nothing() {
 
 #[test]
 fn test_checkpoint_replacement_rebuilds_search_and_drops_response_caches() {
-    let (_dir, state, docs) = indexed_state(&["alpha", "beta"], None);
+    let (_dir, state, docs) = indexed_state(&["alpha", "beta"], Some(CoveringDriver::new(&["alpha"])));
     state.serving.meta.next_serial().unwrap();
     state
         .serving
