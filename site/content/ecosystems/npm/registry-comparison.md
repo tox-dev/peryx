@@ -28,8 +28,8 @@ server keeps the upstream URL for cache fills. A publisher's URL never tells Per
 
 The npm driver follows PyPI's index routing and uses Peryx's shared ACLs, policy checks, quota reservations and blob
 store. OCI illustrates why a mutable tag must stay separate from the bytes it selects. In npm a tag moves between
-published versions. Removing the tag leaves the version available by number. Both existing drivers support distributed
-writes. The npm driver lacks their replication and recovery steps, so it rejects distributed startup.
+published versions. Removing the tag leaves the version available by number. Peryx replicates hosted npm mutations and
+tarball references in the same journal as PyPI and OCI.
 
 ## Where registry behavior differs
 
@@ -45,7 +45,7 @@ services were deployed for testing.
 | [Azure Artifacts](https://learn.microsoft.com/en-us/azure/devops/artifacts/concepts/upstream-sources)                        | A collaborator's install saves an upstream package to a feed.                                     | Verify offline readiness with a fresh client cache. A successful metadata lookup alone leaves the tarball cold.                    |
 | [GitLab](https://docs.gitlab.com/user/packages/package_registry/supported_functionality/)                                    | Misses can forward to a public registry. Removing a private package can expose a public namesake. | Protect private names before clients make their first request. Apply the same protection to any cached route clients use directly. |
 | [GitHub Packages](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-npm-registry) | Clients can route a scope to an organization registry.                                            | Check project and user `.npmrc` scope settings. A scope override can bypass the virtual URL.                                       |
-| [Gitea](https://docs.gitea.com/usage/packages/npm/)                                                                          | Its npm command set includes search, unpublish and tag management.                                | Tag workflows transfer. Workflows that delete releases or query npm search need another approach.                                  |
+| [Gitea](https://docs.gitea.com/usage/packages/npm/)                                                                          | Its npm command set includes search, unpublish and tag management.                                | Grant deletion separately. Search covers hosted packages and cached metadata with a latest tag.                                    |
 
 ## Testing a migration
 
