@@ -64,6 +64,7 @@ impl EcosystemRegistration for Npm {
 
     fn register_capabilities(&self, registrar: &mut dyn CapabilityRegistrar) {
         registrar.register_name(ECOSYSTEM, Arc::new(Self));
+        registrar.register_browse(ECOSYSTEM, Arc::new(Self));
         registrar.register_cache(ECOSYSTEM, Arc::new(Self));
         registrar.register_cache_inspect(ECOSYSTEM, Arc::new(Self));
         registrar.register_cache_purge(ECOSYSTEM, Arc::new(Self));

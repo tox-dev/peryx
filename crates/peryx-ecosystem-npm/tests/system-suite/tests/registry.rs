@@ -1449,3 +1449,63 @@ async fn cache_maintenance_preserves_hosted_versions() {
     );
     assert!(String::from_utf8(report).unwrap().contains("npm:cached/remote/pkg"));
 }
+
+#[rstest]
+#[case(true)]
+#[case(false)]
+#[tokio::test]
+async fn browse_respects_layer_access(#[case] public: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut settings = config(&dir, "https://example.test", true);
+    settings.indexes[1].anonymous_read = Some(public);
+    let state = build_state(&settings).unwrap();
+    let router = router_for(state.clone(), Router::new());
+    request(
+        &router,
+        "PUT",
+        "/local/@team%2Fwidgets",
+        &publish("@team/widgets", "1.0.0").to_string(),
+        StatusCode::CREATED,
+    )
+    .await;
+    let access = peryx_driver::access::ReadAccess::from_headers(&state.serving, &axum::http::HeaderMap::new());
+    let driver = state.driver_set().get_browse(&peryx_ecosystem_npm::ECOSYSTEM).unwrap();
+    let browse = || {
+        driver.browse(peryx_driver::serving::BrowseRequest {
+            state: state.serving.clone(),
+            position: 2,
+            raw_query: String::new(),
+            access: &access,
+            base: None,
+        })
+    };
+    state
+        .serving
+        .meta
+        .put_driver_value("npm:cached/remote/internal", b"invalid")
+        .unwrap();
+    let page = browse().await.unwrap().unwrap();
+    assert_eq!(page.title, "all");
+    let peryx_core::BrowseSection::Table { rows, .. } = &page.sections[0] else {
+        panic!("missing package table")
+    };
+    assert_eq!(rows.len(), usize::from(public));
+    if public {
+        let cells = &rows[0].cells;
+        assert_eq!(cells[0].text, "@team/widgets");
+        assert_eq!(cells[1].text, "1.0.0");
+        assert_eq!(
+            get_json(&router, cells[0].href.as_ref().unwrap()).await["name"],
+            "@team/widgets"
+        );
+        state
+            .serving
+            .meta
+            .put_driver_value("npm:cached/remote/external", b"invalid")
+            .unwrap();
+        assert!(matches!(
+            browse().await,
+            Err(peryx_driver::serving::BrowseError::Internal(_))
+        ));
+    }
+}

@@ -4,7 +4,9 @@ use std::sync::Arc;
 use axum::Json;
 use axum::http::{StatusCode, Uri};
 use axum::response::{IntoResponse as _, Response};
+use peryx_core::{BrowseCell, BrowsePage, BrowseRow, BrowseSection};
 use peryx_driver::ServingState;
+use peryx_driver::serving::{BrowseDriver, BrowseError, BrowseRequest, ClientDiscovery};
 use peryx_identity::{Action, ArtifactDigest, BasicCredentials};
 use peryx_index::{IndexKind, composed_indexes, leaf_order};
 use peryx_policy::PolicyAction;
@@ -191,4 +193,61 @@ pub async fn search(
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+}
+
+#[async_trait::async_trait]
+impl BrowseDriver for Npm {
+    async fn browse(&self, request: BrowseRequest<'_>) -> Result<Option<BrowsePage>, BrowseError> {
+        let ctx = request.state.indexer_ctx();
+        let index = ctx.index_at(request.position);
+        let mut rows = Vec::new();
+        let browse_error = |error: SearchError| BrowseError::Internal(error.to_string());
+        for name in names(&ctx, request.position).map_err(browse_error)? {
+            if request
+                .access
+                .authorize_read(
+                    &request.state,
+                    request.position,
+                    peryx_identity::ResourceMatch::Pattern(&name),
+                )
+                .is_err()
+            {
+                continue;
+            }
+            let Some(hit) = lookup(&ctx, request.position, &name).map_err(browse_error)? else {
+                continue;
+            };
+            let mut href = self.client_endpoint(&index.route);
+            peryx_core::url_encoding::push_component(&mut href, &name);
+            rows.push(BrowseRow {
+                cells: vec![
+                    BrowseCell {
+                        text: name,
+                        href: Some(href),
+                        code: true,
+                    },
+                    BrowseCell {
+                        text: hit.package["version"].as_str().expect("latest tag").to_owned(),
+                        code: true,
+                        href: None,
+                    },
+                    BrowseCell {
+                        text: hit.document.summary.unwrap_or_default(),
+                        ..BrowseCell::default()
+                    },
+                ],
+                ..BrowseRow::default()
+            });
+        }
+        Ok(Some(BrowsePage {
+            title: index.name.clone(),
+            sections: vec![BrowseSection::Table {
+                heading: "Packages".into(),
+                columns: vec!["Package".into(), "Latest".into(), "Description".into()],
+                rows,
+                empty: "No packages with a latest tag.".into(),
+            }],
+            ..BrowsePage::default()
+        }))
+    }
 }
