@@ -28,6 +28,7 @@ the listener closed.
 
 The ecosystem documentation lists valid IDs, configuration, client commands, and failure responses:
 
+- [npm](/ecosystems/npm/) for JavaScript and TypeScript packages
 - [OCI](/ecosystems/oci/): Docker
 - [PyPI](/ecosystems/pypi/): Python
 
