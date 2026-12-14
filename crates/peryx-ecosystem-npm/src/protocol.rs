@@ -1,0 +1,298 @@
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use axum::Json;
+use axum::body::{Body, to_bytes};
+use axum::extract::Request;
+use axum::http::{HeaderMap, Method, StatusCode, Uri, header};
+use axum::response::{IntoResponse, Response};
+use percent_encoding::percent_decode_str;
+use peryx_core::Digest;
+use peryx_driver::discovery::BaseUrl;
+use peryx_driver::rate_limit::RouteClass;
+use peryx_driver::serving::IndexedProtocolDriver;
+use peryx_driver::{Index, IndexKind, ServingState};
+use peryx_identity::{Action, BasicCredentials, Denial, ResourceMatch, authorize, parse_basic, strip_auth_scheme};
+use peryx_index::serving::flight_gate;
+use peryx_index::{composed_indexes, leaf_order};
+use peryx_policy::PolicyAction;
+use serde_json::json;
+
+use crate::Npm;
+use crate::cache::{self, MAX_TARBALL};
+use crate::package::{basename, parse_path, publication, valid_tag};
+use crate::store::{Record, check_digest, key};
+
+#[async_trait]
+impl IndexedProtocolDriver for Npm {
+    fn classify_route(&self, path: &str) -> RouteClass {
+        if path.contains("/-/") {
+            RouteClass::Artifact
+        } else {
+            RouteClass::Metadata
+        }
+    }
+
+    async fn get(
+        &self,
+        state: Arc<ServingState>,
+        position: usize,
+        rest: String,
+        uri: Uri,
+        headers: HeaderMap,
+        method: Method,
+    ) -> Response {
+        read(&state, position, &rest, &uri, &headers, method == Method::HEAD)
+            .await
+            .unwrap_or_else(error)
+    }
+
+    async fn put(&self, state: Arc<ServingState>, request: Request) -> Response {
+        write(&state, request).await.unwrap_or_else(error)
+    }
+
+    async fn post(&self, _: Arc<ServingState>, _: String, _: Request) -> Response {
+        error(StatusCode::NOT_FOUND)
+    }
+
+    async fn delete(&self, state: Arc<ServingState>, request: Request) -> Response {
+        write(&state, request).await.unwrap_or_else(error)
+    }
+}
+
+fn error(status: StatusCode) -> Response {
+    (status, Json(json!({"error": status.canonical_reason()}))).into_response()
+}
+
+fn credentials(headers: &HeaderMap) -> Option<BasicCredentials> {
+    let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
+    strip_auth_scheme(value, "Bearer")
+        .map(|token| BasicCredentials {
+            user: "npm".to_owned(),
+            password: token.to_owned(),
+        })
+        .or_else(|| parse_basic(value))
+}
+
+fn permit(
+    state: &ServingState,
+    index: &Index,
+    credential: Option<&BasicCredentials>,
+    name: &str,
+    action: Action,
+) -> Result<(), StatusCode> {
+    let identity = index.acl.identify_credentials(credential, (state.clock)());
+    authorize(&identity.principal, &index.acl, ResourceMatch::Pattern(name), action).map_err(
+        |denial| match denial {
+            Denial::Unauthenticated => StatusCode::UNAUTHORIZED,
+            Denial::Forbidden | Denial::Unavailable => StatusCode::FORBIDDEN,
+        },
+    )?;
+    let action = if action == Action::Read {
+        PolicyAction::Serve
+    } else {
+        PolicyAction::Upload
+    };
+    index
+        .policy
+        .check_resource(action, name)
+        .map_err(|_| StatusCode::FORBIDDEN)
+}
+
+async fn read(
+    state: &ServingState,
+    position: usize,
+    path: &str,
+    uri: &Uri,
+    headers: &HeaderMap,
+    head: bool,
+) -> Result<Response, StatusCode> {
+    let path = percent_decode_str(path)
+        .decode_utf8()
+        .map_err(|_| StatusCode::BAD_REQUEST)?;
+    if path == "-/ping" {
+        return Ok(Json(json!({})).into_response());
+    }
+    let tags = path
+        .strip_prefix("-/package/")
+        .and_then(|s| s.strip_suffix("/dist-tags"));
+    let (name, rest) = parse_path(tags.unwrap_or(&path)).ok_or(StatusCode::NOT_FOUND)?;
+    let credential = credentials(headers);
+    let composed = composed_indexes(&state.indexes, position);
+    for &pos in &composed {
+        permit(state, state.index_at(pos), credential.as_ref(), name, Action::Read)?;
+    }
+    for leaf in leaf_order(&state.indexes, &[position]) {
+        let index = state.index_at(leaf);
+        if matches!(index.kind, IndexKind::Cached { .. }) {
+            for &pos in &composed {
+                state
+                    .index_at(pos)
+                    .policy
+                    .check_resource(PolicyAction::Cached, name)
+                    .map_err(|_| StatusCode::FORBIDDEN)?;
+            }
+        }
+        let key = key(index, name);
+        let _guard = flight_gate(&state.cache.inflight, &key).lock().await;
+        let Some(mut record) = cache::load(state, index, &key, name).await? else {
+            continue;
+        };
+        if tags.is_some() && rest.is_empty() {
+            return Ok(Json(record.package.tags).into_response());
+        }
+        if let Some(file) = rest.strip_prefix("-/") {
+            let version = file
+                .strip_prefix(basename(name))
+                .and_then(|s| s.strip_prefix('-'))
+                .and_then(|s| s.strip_suffix(".tgz"))
+                .filter(|v| record.package.versions.contains_key(*v))
+                .ok_or(StatusCode::NOT_FOUND)?;
+            let digest = if let Some(hex) = record.blobs.get(version) {
+                Digest::from_hex(hex).ok_or(StatusCode::INTERNAL_SERVER_ERROR)?
+            } else {
+                cache::download(state, index, &mut record, version, &key).await?
+            };
+            return tarball(state, &digest, &composed, name, head).await;
+        }
+        let base = BaseUrl::from_request(headers, uri, false).ok_or(StatusCode::BAD_REQUEST)?;
+        let mut root = base.join(&format!("/{}", state.index_at(position).route));
+        if state.tls_terminated && root.starts_with("http:") {
+            root.insert(4, 's');
+        }
+        record.package.rewrite(&root);
+        if rest.is_empty() {
+            return Ok(Json(record.package).into_response());
+        }
+        let version = record.package.tags.get(rest).map_or(rest, String::as_str);
+        return record
+            .package
+            .versions
+            .get(version)
+            .map(|manifest| Json(manifest).into_response())
+            .ok_or(StatusCode::NOT_FOUND);
+    }
+    Err(StatusCode::NOT_FOUND)
+}
+
+async fn tarball(
+    state: &ServingState,
+    digest: &Digest,
+    composed: &[usize],
+    name: &str,
+    head: bool,
+) -> Result<Response, StatusCode> {
+    check_digest(state, digest)?;
+    let meta = state
+        .blobs
+        .head(digest)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .ok_or(StatusCode::NOT_FOUND)?;
+    for &position in composed {
+        state
+            .index_at(position)
+            .policy
+            .check_size(PolicyAction::Serve, name, meta.bytes)
+            .map_err(|_| StatusCode::FORBIDDEN)?;
+    }
+    let body = if head {
+        Body::empty()
+    } else {
+        peryx_driver::body::blob_read(
+            state
+                .blobs
+                .open(digest, None)
+                .await
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+        )
+    };
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/octet-stream".to_owned()),
+            (header::CONTENT_LENGTH, meta.bytes.to_string()),
+        ],
+        body,
+    )
+        .into_response())
+}
+
+async fn write(state: &ServingState, request: Request) -> Result<Response, StatusCode> {
+    let (parts, body) = request.into_parts();
+    let (index, path) = state
+        .resolve(parts.uri.path().trim_start_matches('/'))
+        .ok_or(StatusCode::NOT_FOUND)?;
+    let path = percent_decode_str(path)
+        .decode_utf8()
+        .map_err(|_| StatusCode::BAD_REQUEST)?;
+    let tags = path.strip_prefix("-/package/");
+    let (name, rest) = parse_path(tags.unwrap_or(&path)).ok_or(StatusCode::BAD_REQUEST)?;
+    let tag = match tags {
+        Some(_) => Some(
+            rest.strip_prefix("dist-tags/")
+                .filter(|tag| valid_tag(tag))
+                .ok_or(StatusCode::BAD_REQUEST)?,
+        ),
+        None if rest.is_empty() && parts.method == Method::PUT => None,
+        None => return Err(StatusCode::METHOD_NOT_ALLOWED),
+    };
+    let hosted = match index.kind {
+        IndexKind::Hosted { .. } => index,
+        IndexKind::Virtual {
+            write_target: Some(pos),
+            ..
+        } => state.index_at(pos),
+        _ => return Err(StatusCode::METHOD_NOT_ALLOWED),
+    };
+    permit(state, hosted, credentials(&parts.headers).as_ref(), name, Action::Write)?;
+    index
+        .policy
+        .check_resource(PolicyAction::Upload, name)
+        .map_err(|_| StatusCode::FORBIDDEN)?;
+    let key = key(hosted, name);
+    if let Some(tag) = tag {
+        let version = if parts.method == Method::DELETE {
+            None
+        } else {
+            let bytes = to_bytes(body, 1024).await.map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
+            Some(serde_json::from_slice::<String>(&bytes).map_err(|_| StatusCode::BAD_REQUEST)?)
+        };
+        let _guard = flight_gate(&state.cache.inflight, &key).lock().await;
+        let mut record = Record::load(&state.meta, &key)?.ok_or(StatusCode::NOT_FOUND)?;
+        if let Some(version) = version {
+            if !record.package.versions.contains_key(&version) {
+                return Err(StatusCode::NOT_FOUND);
+            }
+            record.package.tags.insert(tag.to_owned(), version);
+        } else {
+            record.package.tags.remove(tag).ok_or(StatusCode::NOT_FOUND)?;
+        }
+        record.save(state, &key)?;
+        return Ok(Json(json!({"ok":true})).into_response());
+    }
+    let body = to_bytes(body, MAX_TARBALL * 4 / 3 + 1024 * 1024)
+        .await
+        .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
+    let (package, bytes) = publication(name, &body).ok_or(StatusCode::BAD_REQUEST)?;
+    drop(body);
+    let limit = [index, hosted]
+        .iter()
+        .filter_map(|target| target.policy.max_artifact_size())
+        .min()
+        .unwrap_or(u64::MAX);
+    if bytes.len() as u64 > limit.min(MAX_TARBALL as u64) {
+        return Err(StatusCode::PAYLOAD_TOO_LARGE);
+    }
+    let _guard = flight_gate(&state.cache.inflight, &key).lock().await;
+    let mut record = Record::load(&state.meta, &key)?.unwrap_or_default();
+    let (version, manifest) = package.versions.into_iter().next().expect("one published version");
+    if record.package.versions.contains_key(&version) {
+        return Err(StatusCode::CONFLICT);
+    }
+    record.package.name = package.name;
+    record.package.fields.extend(package.fields);
+    record.package.versions.insert(version.clone(), manifest);
+    record.package.tags.extend(package.tags);
+    record.publish(state, index, hosted, &version, &bytes).await?;
+    Ok((StatusCode::CREATED, Json(json!({"ok":true,"id":name}))).into_response())
+}

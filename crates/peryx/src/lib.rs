@@ -6,6 +6,8 @@ pub(crate) fn compiled_plugins() -> PluginRegistry {
         peryx_ecosystem_pypi::registration(),
         #[cfg(feature = "composition-oci")]
         peryx_ecosystem_oci::registration(),
+        #[cfg(feature = "composition-npm")]
+        peryx_ecosystem_npm::registration(),
     ])
     .expect("the composition root has unique plugin registrations")
 }

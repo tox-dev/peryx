@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
   "crates/*",
+  "crates/peryx-ecosystem-npm/tests/system-suite",
   "crates/peryx-ecosystem-oci/tests/system-suite",
   "crates/peryx-ecosystem-pypi/tests/system-suite",
 ]
@@ -36,6 +37,7 @@ peryx-bench = { version = "2026.1118.1", path = "crates/peryx-bench" }
 peryx-index = { version = "2026.1118.1", path = "crates/peryx-index" }
 peryx-search = { version = "2026.1118.1", path = "crates/peryx-search" }
 peryx-ecosystem-pypi = { version = "2026.1118.1", path = "crates/peryx-ecosystem-pypi" }
+peryx-ecosystem-npm = { version = "2026.1118.1", path = "crates/peryx-ecosystem-npm" }
 peryx-ecosystem-oci = { version = "2026.1118.1", path = "crates/peryx-ecosystem-oci" }
 peryx-policy = { version = "2026.1118.1", path = "crates/peryx-policy" }
 peryx-pql = { version = "2026.1118.1", path = "crates/peryx-pql" }

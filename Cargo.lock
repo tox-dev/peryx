@@ -4748,6 +4748,7 @@ dependencies = [
  "nix 0.32.0",
  "peryx-core",
  "peryx-driver",
+ "peryx-ecosystem-npm",
  "peryx-ecosystem-oci",
  "peryx-ecosystem-pypi",
  "peryx-events",
@@ -4893,6 +4894,35 @@ dependencies = [
  "utoipa",
  "uuid",
  "wiremock",
+]
+
+[[package]]
+name = "peryx-ecosystem-npm"
+version = "2026.1118.1"
+dependencies = [
+ "async-trait",
+ "axum",
+ "base64 0.23.1",
+ "hex",
+ "percent-encoding",
+ "peryx-core",
+ "peryx-driver",
+ "peryx-identity",
+ "peryx-index",
+ "peryx-plugin-registry",
+ "peryx-policy",
+ "peryx-search",
+ "peryx-storage",
+ "scopeguard",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha1 0.11.0",
+ "sha2 0.11.3",
+ "toml",
+ "tracing",
+ "url",
+ "utoipa",
 ]
 
 [[package]]
@@ -5209,6 +5239,28 @@ dependencies = [
  "rstest",
  "stats_alloc",
  "tokio",
+]
+
+[[package]]
+name = "peryx-npm-system-tests"
+version = "2026.1118.1"
+dependencies = [
+ "axum",
+ "base64 0.23.1",
+ "peryx",
+ "peryx-core",
+ "peryx-driver",
+ "peryx-ecosystem-npm",
+ "peryx-identity",
+ "peryx-storage",
+ "peryx-test-support",
+ "rstest",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "tokio",
+ "tower",
+ "wiremock",
 ]
 
 [[package]]

@@ -9,6 +9,7 @@ versioned_files = [
   { path = "Cargo.lock", regex = 'name = "peryx[\w-]*"\nversion = "(?<version>\d+\.\d+\.\d+)"' },
   { path = "crates/peryx-ecosystem-oci/fuzz/Cargo.toml", regex = 'peryx[\w-]* = \{ version = "(?<version>\d+\.\d+\.\d+)"' },
   { path = "crates/peryx-ecosystem-pypi/fuzz/Cargo.toml", regex = 'peryx[\w-]* = \{ version = "(?<version>\d+\.\d+\.\d+)"' },
+  { path = "crates/peryx-ecosystem-npm/tests/system-suite/Cargo.toml", regex = 'peryx = \{ path = "[^"]+", version = "(?<version>\d+\.\d+\.\d+)"' },
   { path = "crates/peryx-ecosystem-oci/tests/system-suite/Cargo.toml", regex = 'peryx = \{ path = "[^"]+", version = "(?<version>\d+\.\d+\.\d+)"' },
   { path = "crates/peryx-ecosystem-pypi/tests/system-suite/Cargo.toml", regex = 'peryx = \{ path = "[^"]+", version = "(?<version>\d+\.\d+\.\d+)"' },
   { path = "site/static/openapi.json", regex = '"version": "(?<version>\d+\.\d+\.\d+)"' },

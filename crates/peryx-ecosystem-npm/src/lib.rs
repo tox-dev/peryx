@@ -1,0 +1,157 @@
+use std::sync::Arc;
+
+use peryx_core::{DefaultIndex, Ecosystem, Lexicon};
+use peryx_driver::serving::{
+    CapabilityRegistrar, ClientDiscovery, CompiledEcosystemSettings, DistributedInstallContext, DistributedRuntime,
+    EcosystemConfig, EcosystemDriver, EcosystemOpenApi, EcosystemRegistration, EcosystemRuntime, NameDriver,
+    ProtocolDriver, RuntimeInstallContext,
+};
+use peryx_plugin_registry::PluginRegistration;
+
+mod cache;
+mod package;
+mod protocol;
+mod store;
+
+pub const ECOSYSTEM: Ecosystem = Ecosystem::new("npm");
+
+struct Npm;
+
+#[must_use]
+pub fn registration() -> PluginRegistration {
+    PluginRegistration {
+        registration: &Npm,
+        config: &Npm,
+        runtime: &Npm,
+        distributed_runtime: Some(&Npm),
+        rate_limit_principal: None,
+        client_discovery: Some(&Npm),
+        openapi: &Npm,
+        auth: None,
+        browse: None,
+        snippets: None,
+        metadata_migration: None,
+        operator_jobs: &[],
+        priority: 2,
+    }
+}
+
+impl EcosystemRegistration for Npm {
+    fn ecosystem(&self) -> Ecosystem {
+        ECOSYSTEM
+    }
+
+    fn default_indexes(&self) -> &'static [DefaultIndex] {
+        &[]
+    }
+
+    fn absolute_prefixes(&self) -> &'static [&'static str] {
+        &[]
+    }
+
+    fn webhook_events(&self) -> &'static [&'static str] {
+        &[]
+    }
+
+    fn driver(&self) -> ProtocolDriver {
+        ProtocolDriver::Indexed(Arc::new(Self))
+    }
+
+    fn register_capabilities(&self, registrar: &mut dyn CapabilityRegistrar) {
+        registrar.register_name(ECOSYSTEM, Arc::new(Self));
+        registrar.register_blob_references(ECOSYSTEM, Arc::new(Self));
+    }
+}
+
+impl EcosystemDriver for Npm {
+    fn ecosystem(&self) -> Ecosystem {
+        ECOSYSTEM
+    }
+}
+
+impl NameDriver for Npm {
+    fn normalize_name(&self, name: &str) -> String {
+        name.to_owned()
+    }
+}
+
+impl EcosystemConfig for Npm {
+    fn compile_index_settings(
+        &self,
+        name: &str,
+        settings: &toml::Table,
+    ) -> Result<Option<CompiledEcosystemSettings>, String> {
+        settings.keys().next().map_or(Ok(None), |key| {
+            Err(format!(
+                "compile settings for {name}: unknown field `{key}` in `[index.settings]`"
+            ))
+        })
+    }
+}
+
+impl EcosystemRuntime for Npm {
+    fn install(
+        &self,
+        context: &mut RuntimeInstallContext<'_>,
+        _: &[(&str, &CompiledEcosystemSettings)],
+    ) -> Result<(), String> {
+        context.register_protocol(self.driver(), peryx_search::default_indexer());
+        context.register_lexicon(
+            ECOSYSTEM,
+            &Lexicon {
+                repository: "registry",
+                resource: "package",
+                resources: "packages",
+                resource_kind: "package",
+                group: "version",
+                groups: "versions",
+                artifact: "tarball",
+                artifacts: "tarballs",
+                read: "download",
+                write: "publish",
+            },
+        );
+        Ok(())
+    }
+}
+
+impl EcosystemOpenApi for Npm {
+    fn paths(
+        &self,
+        paths: utoipa::openapi::PathsBuilder,
+        _: peryx_driver::route_auth::ReadExposure,
+    ) -> utoipa::openapi::PathsBuilder {
+        paths
+    }
+}
+
+impl DistributedRuntime for Npm {
+    fn install(
+        &self,
+        _: &mut DistributedInstallContext<'_>,
+        _: &[(&str, &CompiledEcosystemSettings)],
+    ) -> Result<(), String> {
+        Err("npm indexes require availability.mode = \"none\"".to_owned())
+    }
+}
+
+impl ClientDiscovery for Npm {
+    fn discover_index(
+        &self,
+        index: peryx_driver::IndexDescription,
+        base: Option<&peryx_driver::discovery::BaseUrl>,
+    ) -> serde_json::Value {
+        let mut entry = peryx_driver::discovery::minimal_entry(&index);
+        entry["urls"] =
+            serde_json::json!({"registry": peryx_driver::discovery::link(base, &self.client_endpoint(&index.route))});
+        entry["uploads"] = index.uploads.into();
+        entry
+    }
+
+    fn client_endpoint(&self, route: &str) -> String {
+        let mut path = String::from("/");
+        peryx_core::url_encoding::push_path(&mut path, route);
+        path.push('/');
+        path
+    }
+}

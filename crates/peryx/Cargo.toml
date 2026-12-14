@@ -27,9 +27,10 @@ path = "tests/process_fixture.rs"
 required-features = ["process-fixture"]
 
 [features]
-default = ["composition-oci", "composition-pypi"]
+default = ["composition-npm", "composition-oci", "composition-pypi"]
 # Require this marker in each ecosystem composition to reject an empty binary registry.
 composition = []
+composition-npm = ["composition", "dep:peryx-ecosystem-npm"]
 composition-oci = ["composition", "dep:peryx-ecosystem-oci"]
 composition-pypi = ["composition", "dep:peryx-ecosystem-pypi"]
 # Requires toxiproxy-server to inject faults into spawned processes.
@@ -47,6 +48,7 @@ peryx-core.workspace = true
 peryx-driver.workspace = true
 peryx-events.workspace = true
 peryx-plugin-registry.workspace = true
+peryx-ecosystem-npm = { workspace = true, optional = true }
 peryx-ecosystem-oci = { workspace = true, optional = true }
 peryx-ecosystem-pypi = { workspace = true, optional = true }
 peryx-ha.workspace = true

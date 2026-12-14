@@ -1,0 +1,721 @@
+use axum::Router;
+use axum::body::{Body, Bytes, to_bytes};
+use axum::http::{Request, StatusCode};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use peryx::config::{Config, from_toml};
+use peryx::server::{build_router, build_state, router_for};
+use peryx_core::Digest;
+use peryx_identity::{ArtifactDigest, RevocationReason, UserId};
+use peryx_storage::meta::CheckpointState;
+use rstest::rstest;
+use serde_json::{Value, json};
+use sha2::{Digest as _, Sha512};
+use tempfile::TempDir;
+use tower::ServiceExt as _;
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+fn registry(dir: &TempDir, upstream: &str, offline: bool) -> Router {
+    build_router(&config(dir, upstream, offline)).unwrap()
+}
+
+fn config(dir: &TempDir, upstream: &str, offline: bool) -> Config {
+    let config = format!(
+        r#"
+[[index]]
+name = "remote"
+ecosystem = "npm"
+[[index.upstream]]
+name = "primary"
+url = "{upstream}/"
+
+[[index]]
+name = "local"
+ecosystem = "npm"
+hosted = true
+[[index.access_token]]
+name = "writer"
+secret = "test-secret"
+actions = ["write"]
+
+[[index]]
+name = "all"
+route = "team/npm"
+ecosystem = "npm"
+layers = ["remote", "local"]
+write_target = "local"
+[index.policy]
+protected_resources = ["internal"]
+max_resources = 1
+"#
+    );
+    let mut config = Config::default()
+        .apply(from_toml("test.toml".into(), &config).unwrap())
+        .unwrap();
+    dir.path().clone_into(&mut config.data_dir);
+    config.offline = offline;
+    config
+}
+
+fn package(name: &str, version: &str, url: &str) -> Value {
+    json!({
+        "name": name,
+        "dist-tags": {"latest": version},
+        "versions": {version: {"name": name, "version": version,
+            "dist": {"tarball":url,"integrity":format!("sha512-{}",STANDARD.encode(Sha512::digest(b"contents")))}
+        }}
+    })
+}
+
+fn publish(name: &str, version: &str) -> Value {
+    let mut document = package(name, version, "http://publisher.invalid/file");
+    document["_attachments"] =
+        json!({format!("{name}-{version}.tgz"):{"data":STANDARD.encode(b"contents"),"length":8}});
+    document
+}
+
+async fn request(router: &Router, method: &str, path: &str, body: &str, expected: StatusCode) -> Bytes {
+    let req = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("host", "registry.test")
+        .header("authorization", "Bearer test-secret")
+        .body(Body::from(body.to_owned()))
+        .unwrap();
+    let response = router.clone().oneshot(req).await.unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    assert_eq!(status, expected, "{method} {path} {bytes:?}");
+    bytes
+}
+
+#[tokio::test]
+async fn virtual_publish_shadows_remote_and_preserves_older_versions() {
+    let dir = tempfile::tempdir().unwrap();
+    let upstream = MockServer::start().await;
+    let router = registry(&dir, &upstream.uri(), false);
+    for version in ["1.0.0", "2.0.0"] {
+        request(
+            &router,
+            "PUT",
+            "/team/npm/@org%2fpkg",
+            &publish("@org/pkg", version).to_string(),
+            StatusCode::CREATED,
+        )
+        .await;
+    }
+    let bytes = request(&router, "GET", "/team/npm/@org%2Fpkg", "", StatusCode::OK).await;
+    let doc: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(doc["dist-tags"]["latest"], "2.0.0");
+    assert!(doc.get("_attachments").is_none());
+    assert_eq!(
+        doc["versions"]["1.0.0"]["dist"]["tarball"],
+        "http://registry.test/team/npm/@org/pkg/-/pkg-1.0.0.tgz"
+    );
+    assert_eq!(
+        request(&router, "GET", "/team/npm/@org/pkg/-/pkg-1.0.0.tgz", "", StatusCode::OK).await,
+        "contents"
+    );
+    let latest = request(&router, "GET", "/local/@org/pkg/latest", "", StatusCode::OK).await;
+    assert_eq!(serde_json::from_slice::<Value>(&latest).unwrap()["version"], "2.0.0");
+    assert!(upstream.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn cached_tarball_survives_offline_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let upstream = MockServer::start().await;
+    let url = upstream.uri();
+    Mock::given(method("GET"))
+        .and(path("/pkg"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(package("pkg", "1.0.0", &format!("{url}/bytes"))))
+        .expect(1)
+        .mount(&upstream)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/bytes"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes("contents"))
+        .expect(1)
+        .mount(&upstream)
+        .await;
+    for offline in [false, true] {
+        let router = registry(&dir, &url, offline);
+        let doc = request(&router, "GET", "/team/npm/pkg", "", StatusCode::OK).await;
+        assert_eq!(
+            serde_json::from_slice::<Value>(&doc).unwrap()["versions"]["1.0.0"]["dist"]["tarball"],
+            "http://registry.test/team/npm/pkg/-/pkg-1.0.0.tgz"
+        );
+        assert_eq!(
+            request(&router, "GET", "/remote/pkg/-/pkg-1.0.0.tgz", "", StatusCode::OK).await,
+            "contents"
+        );
+    }
+}
+
+#[rstest]
+#[case::wrong_name("/local/other", StatusCode::BAD_REQUEST)]
+#[case::cached("/remote/pkg", StatusCode::METHOD_NOT_ALLOWED)]
+#[case::traversal("/local/..", StatusCode::BAD_REQUEST)]
+#[tokio::test]
+async fn rejected_publish(#[case] path: &str, #[case] status: StatusCode) {
+    let dir = tempfile::tempdir().unwrap();
+    let router = registry(&dir, "http://localhost", true);
+    request(&router, "PUT", path, &publish("pkg", "1.0.0").to_string(), status).await;
+    request(&router, "GET", "/local/pkg", "", StatusCode::NOT_FOUND).await;
+}
+
+#[tokio::test]
+async fn tags_point_only_to_published_versions() {
+    let dir = tempfile::tempdir().unwrap();
+    let router = registry(&dir, "http://localhost", true);
+    request(
+        &router,
+        "PUT",
+        "/local/pkg",
+        &publish("pkg", "1.0.0").to_string(),
+        StatusCode::CREATED,
+    )
+    .await;
+    let tags = "/team/npm/-/package/pkg/dist-tags";
+    let tag = format!("{tags}/beta");
+    request(&router, "PUT", &tag, r#""2.0.0""#, StatusCode::NOT_FOUND).await;
+    request(&router, "PUT", &tag, r#""1.0.0""#, StatusCode::OK).await;
+    let bytes = request(&router, "GET", tags, "", StatusCode::OK).await;
+    assert_eq!(
+        serde_json::from_slice::<Value>(&bytes).unwrap(),
+        json!({"beta":"1.0.0","latest":"1.0.0"})
+    );
+    request(&router, "DELETE", &tag, "", StatusCode::OK).await;
+    request(&router, "GET", "/local/pkg/beta", "", StatusCode::NOT_FOUND).await;
+}
+
+#[tokio::test]
+async fn version_cannot_be_replaced() {
+    let dir = tempfile::tempdir().unwrap();
+    let router = registry(&dir, "http://localhost", true);
+    let body = publish("pkg", "1.0.0").to_string();
+    let put = |path| {
+        let req = Request::put(path)
+            .header("authorization", "Bearer test-secret")
+            .body(Body::from(body.clone()))
+            .unwrap();
+        router.clone().oneshot(req)
+    };
+    let (first, second) = tokio::join!(put("/local/pkg"), put("/team/npm/pkg"));
+    let mut statuses = [first.unwrap().status(), second.unwrap().status()];
+    statuses.sort();
+    assert_eq!(statuses, [StatusCode::CREATED, StatusCode::CONFLICT]);
+}
+
+#[tokio::test]
+async fn anonymous_write_is_rejected_before_body_parsing() {
+    let dir = tempfile::tempdir().unwrap();
+    let router = registry(&dir, "http://localhost", true);
+    let req = Request::put("/team/npm/pkg").body(Body::empty()).unwrap();
+    assert_eq!(router.oneshot(req).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+}
+
+#[rstest]
+#[case::bad_digest("sha512-wrong")]
+#[case::bad_encoding("invalid")]
+#[case::unsupported("sha0-bad")]
+#[tokio::test]
+async fn invalid_publish_digest(#[case] digest: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let router = registry(&dir, "http://localhost", true);
+    let mut body = publish("pkg", "1.0.0");
+    body["versions"]["1.0.0"]["dist"]["integrity"] = digest.into();
+    request(&router, "PUT", "/local/pkg", &body.to_string(), StatusCode::BAD_REQUEST).await;
+    request(&router, "GET", "/local/pkg", "", StatusCode::NOT_FOUND).await;
+}
+
+#[tokio::test]
+async fn protected_package_miss_stays_local() {
+    let dir = tempfile::tempdir().unwrap();
+    let upstream = MockServer::start().await;
+    let router = registry(&dir, &upstream.uri(), false);
+    request(&router, "GET", "/team/npm/internal", "", StatusCode::FORBIDDEN).await;
+    assert!(upstream.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn corrupt_upstream_bytes_are_never_cached() {
+    let dir = tempfile::tempdir().unwrap();
+    let upstream = MockServer::start().await;
+    let url = upstream.uri();
+    Mock::given(path("/pkg"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(package("pkg", "1.0.0", &format!("{url}/bytes"))))
+        .mount(&upstream)
+        .await;
+    Mock::given(path("/bytes"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes("wrong"))
+        .expect(2)
+        .mount(&upstream)
+        .await;
+    let router = registry(&dir, &url, false);
+    for _ in 0..2 {
+        request(
+            &router,
+            "GET",
+            "/remote/pkg/-/pkg-1.0.0.tgz",
+            "",
+            StatusCode::BAD_GATEWAY,
+        )
+        .await;
+    }
+}
+
+#[rstest]
+#[case::missing_package("GET", "/remote/pkg", StatusCode::NOT_FOUND)]
+#[case::malformed_scope("GET", "/local/@scope", StatusCode::NOT_FOUND)]
+#[case::invalid_scope("GET", "/local/@../pkg", StatusCode::NOT_FOUND)]
+#[case::ping("GET", "/team/npm/-/ping", StatusCode::OK)]
+#[case::audit("POST", "/remote/-/npm/v1/security/audits/quick", StatusCode::NOT_FOUND)]
+#[case::delete_version("DELETE", "/local/pkg", StatusCode::METHOD_NOT_ALLOWED)]
+#[tokio::test]
+async fn endpoints(#[case] method: &str, #[case] path: &str, #[case] status: StatusCode) {
+    let dir = tempfile::tempdir().unwrap();
+    let router = registry(&dir, "http://localhost", true);
+    request(&router, method, path, "", status).await;
+}
+
+#[tokio::test]
+async fn virtual_quota_counts_hosted_packages() {
+    let dir = tempfile::tempdir().unwrap();
+    let router = registry(&dir, "http://localhost", true);
+    request(
+        &router,
+        "PUT",
+        "/local/first",
+        &publish("first", "1.0.0").to_string(),
+        StatusCode::CREATED,
+    )
+    .await;
+    request(
+        &router,
+        "PUT",
+        "/team/npm/second",
+        &publish("second", "1.0.0").to_string(),
+        StatusCode::INSUFFICIENT_STORAGE,
+    )
+    .await;
+    request(&router, "GET", "/local/second", "", StatusCode::NOT_FOUND).await;
+}
+
+#[tokio::test]
+async fn revocation_blocks_an_existing_tarball() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = build_state(&config(&dir, "http://localhost", true)).unwrap();
+    let router = router_for(state.clone(), Router::new());
+    request(
+        &router,
+        "PUT",
+        "/local/pkg",
+        &publish("pkg", "1.0.0").to_string(),
+        StatusCode::CREATED,
+    )
+    .await;
+    let url = "/local/pkg/-/pkg-1.0.0.tgz";
+    assert!(request(&router, "HEAD", url, "", StatusCode::OK).await.is_empty());
+    let digest = ArtifactDigest::from_sha256(Digest::of(b"contents").as_str()).unwrap();
+    state
+        .serving
+        .revocations
+        .put(
+            &digest,
+            &RevocationReason::new("withdrawn").unwrap(),
+            &UserId::random(),
+            1,
+        )
+        .unwrap();
+    request(&router, "GET", url, "", StatusCode::FORBIDDEN).await;
+}
+
+#[tokio::test]
+async fn published_blob_is_reachable_from_live_and_checkpoint_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = build_state(&config(&dir, "http://localhost", true)).unwrap();
+    let router = router_for(state.clone(), Router::new());
+    request(
+        &router,
+        "PUT",
+        "/local/pkg",
+        &publish("pkg", "1.0.0").to_string(),
+        StatusCode::CREATED,
+    )
+    .await;
+    let meta = &state.serving.meta;
+    let live = state
+        .driver_set()
+        .blob_reference_drivers()
+        .next()
+        .unwrap()
+        .referenced_blob_digests(meta)
+        .unwrap();
+    assert_eq!(live, [Digest::of(b"contents").as_str().to_owned()].into());
+    let mut rows = std::collections::BTreeMap::new();
+    rows.insert("other".to_owned(), vec![]);
+    meta.visit_driver_prefix("", |key, bytes| {
+        rows.insert(key.to_owned(), bytes.to_vec());
+    })
+    .unwrap();
+    let checkpoint = CheckpointState::from_parts(
+        rows,
+        std::collections::BTreeMap::new(),
+        std::collections::BTreeSet::new(),
+    );
+    assert_eq!(state.driver_set().checkpoint_blob_digests(&checkpoint).unwrap(), live);
+}
+
+#[tokio::test]
+async fn discovery_uses_the_virtual_route() {
+    let dir = tempfile::tempdir().unwrap();
+    let router = registry(&dir, "http://localhost", true);
+    let bytes = request(&router, "GET", "/team/npm/+api", "", StatusCode::OK).await;
+    let response: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(response["index"]["urls"]["registry"], "http://registry.test/team/npm/");
+}
+
+#[tokio::test]
+async fn plugin_rejects_distributed_installation() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut state = build_state(&config(&dir, "http://localhost", true)).unwrap();
+    let state = std::sync::Arc::get_mut(&mut state).unwrap();
+    let plugin = peryx_ecosystem_npm::registration();
+    let err = plugin
+        .distributed_runtime
+        .unwrap()
+        .install(&mut state.distributed_install_context().unwrap(), &[])
+        .unwrap_err();
+    assert!(err.contains("availability.mode"));
+}
+
+#[test]
+fn protocol_classifies_tarballs_separately_from_metadata() {
+    use peryx_driver::rate_limit::RouteClass;
+    let plugin = peryx_ecosystem_npm::registration();
+    let driver = plugin.registration.driver();
+    assert_eq!(driver.classify_route("reg/pkg/-/pkg-1.0.0.tgz"), RouteClass::Artifact);
+    assert_eq!(driver.classify_route("reg/@org%2fpkg"), RouteClass::Metadata);
+    assert!(plugin.registration.webhook_events().is_empty());
+}
+
+#[rstest]
+#[case::not_found(404, StatusCode::NOT_FOUND)]
+#[case::denied(403, StatusCode::BAD_GATEWAY)]
+#[case::different_name(200, StatusCode::BAD_GATEWAY)]
+#[tokio::test]
+async fn upstream_errors(#[case] code: u16, #[case] expected: StatusCode) {
+    let dir = tempfile::tempdir().unwrap();
+    let upstream = MockServer::start().await;
+    Mock::given(path("/pkg"))
+        .respond_with(ResponseTemplate::new(code).set_body_json(package(
+            "other",
+            "1.0.0",
+            "https://other.invalid/data",
+        )))
+        .mount(&upstream)
+        .await;
+    let router = registry(&dir, &upstream.uri(), false);
+    request(&router, "GET", "/remote/pkg", "", expected).await;
+}
+
+#[tokio::test]
+async fn metadata_refresh_keeps_matching_blobs_and_survives_an_outage() {
+    let dir = tempfile::tempdir().unwrap();
+    let upstream = MockServer::start().await;
+    let url = upstream.uri();
+    let mut settings = config(&dir, &url, false);
+    settings.cache_ttl_secs = 0;
+    let router = build_router(&settings).unwrap();
+    Mock::given(path("/pkg"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(package("pkg", "1.0.0", &format!("{url}/bytes"))))
+        .up_to_n_times(2)
+        .expect(2)
+        .mount(&upstream)
+        .await;
+    Mock::given(path("/pkg"))
+        .respond_with(ResponseTemplate::new(501))
+        .expect(1..)
+        .mount(&upstream)
+        .await;
+    Mock::given(path("/bytes"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes("contents"))
+        .expect(1)
+        .mount(&upstream)
+        .await;
+    for _ in 0..3 {
+        assert_eq!(
+            request(&router, "GET", "/remote/pkg/-/pkg-1.0.0.tgz", "", StatusCode::OK).await,
+            "contents"
+        );
+    }
+}
+
+#[tokio::test]
+async fn foreign_tarball_is_not_fetched() {
+    let dir = tempfile::tempdir().unwrap();
+    let upstream = MockServer::start().await;
+    let foreign = MockServer::start().await;
+    Mock::given(path("/pkg"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(package("pkg", "1.0.0", &foreign.uri())))
+        .mount(&upstream)
+        .await;
+    let router = registry(&dir, &upstream.uri(), false);
+    request(
+        &router,
+        "GET",
+        "/remote/pkg/-/pkg-1.0.0.tgz",
+        "",
+        StatusCode::BAD_GATEWAY,
+    )
+    .await;
+    assert!(foreign.received_requests().await.unwrap().is_empty());
+    drop(router);
+    let router = registry(&dir, &upstream.uri(), true);
+    request(&router, "GET", "/remote/pkg/-/pkg-1.0.0.tgz", "", StatusCode::NOT_FOUND).await;
+}
+
+#[tokio::test]
+async fn rejected_blob_write_releases_quota() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = build_state(&config(&dir, "http://localhost", true)).unwrap();
+    let router = router_for(state.clone(), Router::new());
+    let digest = Digest::of(b"contents");
+    let file = state.serving.blobs.filesystem_store().unwrap().path_for(&digest);
+    std::fs::create_dir_all(file.parent().unwrap().parent().unwrap()).unwrap();
+    std::fs::write(file.parent().unwrap(), b"blocked").unwrap();
+    request(
+        &router,
+        "PUT",
+        "/local/pkg",
+        &publish("pkg", "1.0.0").to_string(),
+        StatusCode::INTERNAL_SERVER_ERROR,
+    )
+    .await;
+    assert_eq!(
+        state.serving.meta.quota_usage("local").unwrap(),
+        peryx_storage::meta::QuotaUsage::default()
+    );
+    request(&router, "GET", "/local/pkg", "", StatusCode::NOT_FOUND).await;
+}
+
+#[tokio::test]
+async fn invalid_settings_name_the_index_and_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut settings = config(&dir, "http://localhost", true);
+    settings.indexes[1]
+        .ecosystem_settings
+        .insert("unexpected".into(), true.into());
+    let err = build_router(&settings).unwrap_err();
+    assert!(
+        format!("{err:#}").contains("local: unknown field `unexpected`"),
+        "{err:#}"
+    );
+}
+
+#[tokio::test]
+async fn tls_uses_https_for_downloads() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut settings = config(&dir, "http://localhost", true);
+    settings.tls = Some(peryx::config::TlsConfig::Manual {
+        cert: "cert.pem".into(),
+        key: "key.pem".into(),
+    });
+    let router = build_router(&settings).unwrap();
+    request(
+        &router,
+        "PUT",
+        "/local/pkg",
+        &publish("pkg", "1.0.0").to_string(),
+        StatusCode::CREATED,
+    )
+    .await;
+    let bytes = request(&router, "GET", "/local/pkg/latest", "", StatusCode::OK).await;
+    assert_eq!(
+        serde_json::from_slice::<Value>(&bytes).unwrap()["dist"]["tarball"],
+        "https://registry.test/local/pkg/-/pkg-1.0.0.tgz"
+    );
+}
+
+#[tokio::test]
+async fn scope_grants_bind_the_decoded_package_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut settings = config(&dir, "http://localhost", true);
+    settings.indexes[1].tokens[0].resources = vec!["@org/*".into()];
+    let router = build_router(&settings).unwrap();
+    request(
+        &router,
+        "PUT",
+        "/team/npm/@other%2fpkg",
+        &publish("@other/pkg", "1.0.0").to_string(),
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    request(
+        &router,
+        "PUT",
+        "/team/npm/@org%2fpkg",
+        &publish("@org/pkg", "1.0.0").to_string(),
+        StatusCode::CREATED,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn virtual_upload_size_limit_applies_to_decoded_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut settings = config(&dir, "http://localhost", true);
+    settings.indexes[2].policy.max_artifact_size_bytes = Some(7);
+    let router = build_router(&settings).unwrap();
+    request(
+        &router,
+        "PUT",
+        "/team/npm/pkg",
+        &publish("pkg", "1.0.0").to_string(),
+        StatusCode::PAYLOAD_TOO_LARGE,
+    )
+    .await;
+}
+
+#[rstest]
+#[case::missing_digest(json!({}),StatusCode::BAD_REQUEST)]
+#[case::legacy_shasum(json!({"shasum":"4a756ca07e9487f482465a99e8286abc86ba4dc7"}),StatusCode::CREATED)]
+#[case::bad_shasum(json!({"shasum":"invalid"}),StatusCode::BAD_REQUEST)]
+#[tokio::test]
+async fn legacy_integrity(#[case] mut dist: Value, #[case] status: StatusCode) {
+    let dir = tempfile::tempdir().unwrap();
+    let router = registry(&dir, "http://localhost", true);
+    let mut body = publish("pkg", "1.0.0");
+    dist["tarball"] = "http://publisher.invalid/file".into();
+    body["versions"]["1.0.0"]["dist"] = dist;
+    request(&router, "PUT", "/local/pkg", &body.to_string(), status).await;
+}
+
+#[tokio::test]
+async fn publish_rejects_a_tag_for_another_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let router = registry(&dir, "http://localhost", true);
+    let mut body = publish("pkg", "1.0.0");
+    body["dist-tags"]["latest"] = "2.0.0".into();
+    request(&router, "PUT", "/local/pkg", &body.to_string(), StatusCode::BAD_REQUEST).await;
+}
+
+#[tokio::test]
+async fn basic_credentials_accept_an_unscoped_attachment_filename() {
+    let dir = tempfile::tempdir().unwrap();
+    let router = registry(&dir, "http://localhost", true);
+    let mut body = publish("@team/pkg", "1.0.0");
+    body["_attachments"] = publish("pkg", "1.0.0")["_attachments"].take();
+    let req = Request::put("/local/@team%2fpkg")
+        .header(
+            "authorization",
+            format!("Basic {}", STANDARD.encode("writer:test-secret")),
+        )
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    assert_eq!(router.oneshot(req).await.unwrap().status(), StatusCode::CREATED);
+}
+
+#[tokio::test]
+async fn invalid_digest_stops_reclamation() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = build_state(&config(&dir, "http://localhost", true)).unwrap();
+    let router = router_for(state.clone(), Router::new());
+    request(
+        &router,
+        "PUT",
+        "/local/pkg",
+        &publish("pkg", "1.0.0").to_string(),
+        StatusCode::CREATED,
+    )
+    .await;
+    let mut rows = std::collections::BTreeMap::new();
+    let digest = Digest::of(b"contents");
+    state
+        .serving
+        .meta
+        .visit_driver_prefix("", |key, bytes| {
+            let corrupt = std::str::from_utf8(bytes).unwrap().replace(digest.as_str(), "broken");
+            rows.insert(key.to_owned(), corrupt.into_bytes());
+        })
+        .unwrap();
+    let meta = &state.serving.meta;
+    for (key, value) in &rows {
+        meta.put_driver_value(key, value).unwrap();
+    }
+    let error = state
+        .driver_set()
+        .blob_reference_drivers()
+        .next()
+        .unwrap()
+        .referenced_blob_digests(meta)
+        .unwrap_err();
+    assert!(error.contains("invalid npm digest"), "{error}");
+    let checkpoint = CheckpointState::from_parts(
+        rows,
+        std::collections::BTreeMap::new(),
+        std::collections::BTreeSet::new(),
+    );
+    let err = state.driver_set().checkpoint_blob_digests(&checkpoint).unwrap_err();
+    assert!(err.to_string().contains("invalid npm digest"), "{err}");
+}
+
+#[tokio::test]
+async fn inconsistent_quota_record_rejects_publication() {
+    use peryx_storage::meta::{AccountingClass, NewQuotaReservation, QuotaLimits};
+    let dir = tempfile::tempdir().unwrap();
+    let state = build_state(&config(&dir, "http://localhost", true)).unwrap();
+    let router = router_for(state.clone(), Router::new());
+    let digest = Digest::of(b"contents");
+    state
+        .serving
+        .meta
+        .reserve_quota(
+            NewQuotaReservation {
+                repository: "local",
+                resource: Some("other"),
+                group: Some("1.0.0"),
+                digest: digest.as_str(),
+                bytes: 1,
+                class: AccountingClass::Hosted,
+                created_at_unix: 1,
+            },
+            QuotaLimits::default(),
+        )
+        .unwrap();
+    request(
+        &router,
+        "PUT",
+        "/local/pkg",
+        &publish("pkg", "1.0.0").to_string(),
+        StatusCode::INTERNAL_SERVER_ERROR,
+    )
+    .await;
+    request(&router, "GET", "/local/pkg", "", StatusCode::NOT_FOUND).await;
+}
+
+#[tokio::test]
+async fn metadata_failure_during_upload_does_not_acknowledge_a_publish() {
+    use peryx_storage::meta::MetaStore;
+    use peryx_test_support::fault::{backend, faulted};
+    use std::sync::Arc;
+    let dir = tempfile::tempdir().unwrap();
+    let (inner, fault) = backend();
+    let mut state = build_state(&config(&dir, "http://localhost", true)).unwrap();
+    let serving = &mut Arc::get_mut(&mut state).unwrap().serving;
+    Arc::get_mut(serving).unwrap().meta = MetaStore::open_backend(faulted(&inner, &fault)).unwrap();
+    let plugin = peryx_ecosystem_npm::registration().registration.driver();
+    let request = Request::put("/local/pkg")
+        .header("authorization", "Bearer test-secret")
+        .body(Body::from(publish("pkg", "1.0.0").to_string()))
+        .unwrap();
+    let mut publish = plugin.indexed().unwrap().put(serving.clone(), request);
+    let pending = std::future::poll_fn(|cx| std::task::Poll::Ready(publish.as_mut().poll(cx))).await;
+    assert!(pending.is_pending());
+    assert_eq!(serving.meta.quota_usage("local").unwrap().resources.reserved, 1);
+    fault.arm(0);
+    assert_eq!(publish.await.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(fault.triggered());
+    fault.disable();
+}

@@ -1,0 +1,168 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use axum::http::StatusCode;
+use peryx_core::Digest;
+use peryx_driver::ServingState;
+use peryx_driver::serving::BlobReferenceDriver;
+use peryx_identity::{ArtifactDigest, DigestDecision};
+use peryx_index::{Index, IndexKind};
+use peryx_storage::meta::{
+    AccountingClass, CheckpointState, MetaError, MetaStore, NewQuotaReservation, QuotaError, QuotaLimits,
+};
+use serde::{Deserialize, Serialize};
+
+use crate::Npm;
+use crate::package::Package;
+
+const PREFIX: &str = "npm:";
+
+#[derive(Default, Deserialize, Serialize)]
+pub struct Record {
+    pub package: Package,
+    pub source: String,
+    pub fetched: i64,
+    pub blobs: BTreeMap<String, String>,
+}
+
+pub fn key(index: &Index, name: &str) -> String {
+    let role = if matches!(index.kind, IndexKind::Hosted { .. }) {
+        "hosted"
+    } else {
+        "cached"
+    };
+    format!("{PREFIX}{role}/{}/{name}", index.name)
+}
+
+impl Record {
+    pub fn load(meta: &MetaStore, key: &str) -> Result<Option<Self>, StatusCode> {
+        meta.get_driver_value(key)
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+            .map(|bytes| serde_json::from_slice(&bytes).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR))
+            .transpose()
+    }
+
+    pub fn save(&self, state: &ServingState, key: &str) -> Result<(), StatusCode> {
+        let bytes = serde_json::to_vec(self).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        state
+            .meta
+            .put_driver_value(key, &bytes)
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        state.invalidate_search_resource(&self.package.name);
+        Ok(())
+    }
+
+    pub async fn add(&mut self, state: &ServingState, version: &str, bytes: &[u8]) -> Result<Digest, StatusCode> {
+        let digest = Digest::of(bytes);
+        check_digest(state, &digest)?;
+        state
+            .blobs
+            .put_bytes_as(bytes, &digest)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        self.blobs.insert(version.to_owned(), digest.as_str().to_owned());
+        Ok(digest)
+    }
+
+    pub async fn publish(
+        &mut self,
+        state: &ServingState,
+        index: &Index,
+        hosted: &Index,
+        version: &str,
+        bytes: &[u8],
+    ) -> Result<(), StatusCode> {
+        let policies = [&index.policy, &hosted.policy];
+        let limits = QuotaLimits {
+            max_artifact_bytes: policies.iter().filter_map(|p| p.max_artifact_size()).min(),
+            max_accounted_bytes: policies.iter().filter_map(|p| p.max_accounted_bytes()).min(),
+            max_resources: policies.iter().filter_map(|p| p.max_resources()).min(),
+            max_groups_per_resource: policies.iter().filter_map(|p| p.max_groups_per_resource()).min(),
+            audit: policies.iter().filter(|p| p.enforces_quota()).all(|p| p.quota_audit()),
+        };
+        let digest = Digest::of(bytes);
+        check_digest(state, &digest)?;
+        let reservation = state
+            .meta
+            .reserve_resource_quota(
+                NewQuotaReservation {
+                    repository: &hosted.name,
+                    resource: Some(&self.package.name),
+                    group: Some(version),
+                    digest: digest.as_str(),
+                    bytes: bytes.len() as u64,
+                    class: AccountingClass::Hosted,
+                    created_at_unix: (state.clock)(),
+                },
+                limits,
+                policies.iter().filter_map(|p| p.max_resource_size()).min(),
+            )
+            .map_err(|err| match err {
+                QuotaError::Exceeded { .. } | QuotaError::ResourceExceeded { .. } => StatusCode::INSUFFICIENT_STORAGE,
+                _ => StatusCode::INTERNAL_SERVER_ERROR,
+            })?;
+        let pending = scopeguard::guard(reservation.id, |id| {
+            if let Err(err) = state.meta.release_quota_reservation(id) {
+                tracing::error!(%id, %err, "failed to release npm upload quota");
+            }
+        });
+        state
+            .blobs
+            .put_bytes_as(bytes, &digest)
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        self.blobs.insert(version.to_owned(), digest.as_str().to_owned());
+        let data = serde_json::to_vec(self).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        state
+            .meta
+            .commit_driver_txn_with_quota::<_, QuotaError>(reservation.id, |txn| {
+                txn.put(&key(hosted, &self.package.name), &data)?;
+                Ok(((), Vec::new()))
+            })
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        scopeguard::ScopeGuard::into_inner(pending);
+        state.invalidate_search_resource(&self.package.name);
+        Ok(())
+    }
+}
+
+pub fn check_digest(state: &ServingState, digest: &Digest) -> Result<(), StatusCode> {
+    let artifact = ArtifactDigest::from_sha256(digest.as_str()).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    match state
+        .revocations
+        .decision(&artifact)
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+    {
+        DigestDecision::Clear => Ok(()),
+        DigestDecision::Revoked => Err(StatusCode::FORBIDDEN),
+    }
+}
+
+fn collect(raw: &[u8], digests: &mut BTreeSet<String>) -> Result<(), MetaError> {
+    let record: Record = serde_json::from_slice(raw)?;
+    for digest in record.blobs.into_values() {
+        if Digest::from_hex(&digest).is_none() {
+            return Err(MetaError::DriverPrecondition(format!("invalid npm digest {digest:?}")));
+        }
+        digests.insert(digest);
+    }
+    Ok(())
+}
+
+impl BlobReferenceDriver for Npm {
+    fn referenced_blob_digests(&self, meta: &MetaStore) -> Result<BTreeSet<String>, String> {
+        let mut digests = BTreeSet::new();
+        meta.scan_driver_prefix(PREFIX, |_, raw| collect(raw, &mut digests))
+            .map_err(|err| err.to_string())?;
+        Ok(digests)
+    }
+
+    fn checkpoint_blob_digests(&self, state: &CheckpointState) -> Result<BTreeSet<String>, String> {
+        let mut digests = BTreeSet::new();
+        for (key, raw) in state.rows() {
+            if key.starts_with(PREFIX) {
+                collect(raw, &mut digests).map_err(|err| err.to_string())?;
+            }
+        }
+        Ok(digests)
+    }
+}

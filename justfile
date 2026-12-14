@@ -622,6 +622,7 @@ features: _project-temp
     just _zero-feature-binary
     cargo hack --workspace --exclude peryx --each-feature check --all-targets
     cargo hack --package peryx --each-feature --features composition-pypi check --all-targets
+    cargo check --package peryx --no-default-features --features composition-npm --all-targets
     cargo check --package peryx --no-default-features --features composition-oci --all-targets
 
 # Check that the binary rejects an empty composition.
@@ -1048,8 +1049,8 @@ crate-dependency-diagram output="site/diagrams/crate-dependencies.mmd": _project
           | "  \($source | gsub("-"; "_")) --> \(.name | gsub("-"; "_"))")
     ' | LC_ALL=C sort -u
     printf '  class peryx accent\n'
-    printf '  class peryx_ecosystem_oci,peryx_ecosystem_pypi good\n'
-    printf '  class peryx_oci_system_tests,peryx_pypi_system_tests warn\n'
+    printf '  class peryx_ecosystem_npm,peryx_ecosystem_oci,peryx_ecosystem_pypi good\n'
+    printf '  class peryx_npm_system_tests,peryx_oci_system_tests,peryx_pypi_system_tests warn\n'
     } > "{{ output }}"
 
 # Pre-render every Mermaid diagram for light and dark themes.

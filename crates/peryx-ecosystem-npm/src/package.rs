@@ -1,0 +1,123 @@
+use std::collections::BTreeMap;
+
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use sha2::{Digest as _, Sha256, Sha512};
+
+#[derive(Default, Deserialize, Serialize)]
+pub struct Package {
+    pub name: String,
+    #[serde(rename = "dist-tags")]
+    pub tags: BTreeMap<String, String>,
+    pub versions: BTreeMap<String, Value>,
+    #[serde(flatten)]
+    pub fields: Map<String, Value>,
+}
+
+impl Package {
+    pub fn valid(&self, name: &str) -> bool {
+        self.name == name
+            && self.versions.iter().all(|(version, manifest)| {
+                valid_component(version)
+                    && manifest["name"] == name
+                    && manifest["version"] == *version
+                    && manifest["dist"]["tarball"].is_string()
+            })
+    }
+
+    pub fn rewrite(&mut self, root: &str) {
+        let file = basename(&self.name);
+        for (version, manifest) in &mut self.versions {
+            manifest["dist"]["tarball"] = Value::String(format!("{root}/{}/-/{file}-{version}.tgz", self.name));
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct Publication {
+    #[serde(rename = "_attachments")]
+    attachments: BTreeMap<String, Attachment>,
+    #[serde(flatten)]
+    package: Package,
+}
+
+#[derive(Deserialize)]
+struct Attachment {
+    length: usize,
+    data: String,
+}
+
+pub fn publication(name: &str, body: &[u8]) -> Option<(Package, Vec<u8>)> {
+    let Publication { attachments, package } = serde_json::from_slice(body).ok()?;
+    if !package.valid(name) || package.versions.len() != 1 || attachments.len() != 1 {
+        return None;
+    }
+    let (version, manifest) = package.versions.first_key_value()?;
+    semver::Version::parse(version).ok()?;
+    if package.tags.is_empty()
+        || package
+            .tags
+            .iter()
+            .any(|(tag, target)| !valid_tag(tag) || target != version)
+    {
+        return None;
+    }
+    let attachment = attachments
+        .get(&format!("{name}-{version}.tgz"))
+        .or_else(|| attachments.get(&format!("{}-{version}.tgz", basename(name))))?;
+    let bytes = STANDARD.decode(&attachment.data).ok()?;
+    (bytes.len() == attachment.length && verified(&manifest["dist"], &bytes)).then_some((package, bytes))
+}
+
+pub fn verified(dist: &Value, bytes: &[u8]) -> bool {
+    if let Some(integrity) = dist.get("integrity") {
+        let Some((algorithm, expected)) = integrity.as_str().and_then(|s| s.split_once('-')) else {
+            return false;
+        };
+        let actual = match algorithm {
+            "sha512" => STANDARD.encode(Sha512::digest(bytes)),
+            "sha256" => STANDARD.encode(Sha256::digest(bytes)),
+            "sha1" => STANDARD.encode(sha1::Sha1::digest(bytes)),
+            _ => return false,
+        };
+        if expected != actual {
+            return false;
+        }
+    } else if dist.get("shasum").is_none() {
+        return false;
+    }
+    dist.get("shasum")
+        .is_none_or(|hash| hash == &hex::encode(sha1::Sha1::digest(bytes)))
+}
+
+pub fn basename(name: &str) -> &str {
+    name.split_once('/').map_or(name, |(_, file)| file)
+}
+
+pub fn parse_path(path: &str) -> Option<(&str, &str)> {
+    let path = path.strip_suffix('/').unwrap_or(path);
+    let start = if let Some(scoped) = path.strip_prefix('@') {
+        let (scope, _) = scoped.split_once('/')?;
+        if !valid_component(scope) {
+            return None;
+        }
+        scope.len() + 2
+    } else {
+        0
+    };
+    let (file, rest) = path[start..].split_once('/').unwrap_or_else(|| (&path[start..], ""));
+    let name = &path[..start + file.len()];
+    (name.len() <= 214 && valid_component(file) && !file.starts_with(['.', '_']) && file != "-").then_some((name, rest))
+}
+
+pub fn valid_tag(tag: &str) -> bool {
+    valid_component(tag) && semver::VersionReq::parse(tag).is_err()
+}
+
+fn valid_component(value: &str) -> bool {
+    !matches!(value, "" | "." | "..")
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-._~+".contains(&b))
+}

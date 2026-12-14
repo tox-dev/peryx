@@ -1,0 +1,31 @@
+[package]
+name = "peryx-npm-system-tests"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+peryx = { path = "../../../peryx", version = "2026.1118.1", default-features = false, features = ["composition-npm"] }
+
+[dev-dependencies]
+axum.workspace = true
+base64.workspace = true
+peryx-core.workspace = true
+peryx-driver.workspace = true
+peryx-ecosystem-npm.workspace = true
+peryx-identity.workspace = true
+peryx-storage = { workspace = true, features = ["fault-injection"] }
+peryx-test-support = { workspace = true, features = ["redb-fault"] }
+rstest.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tower = { workspace = true, features = ["util"] }
+wiremock.workspace = true
+
+[lints]
+workspace = true
