@@ -70,13 +70,20 @@ async fn compares_locked_installs_and_http_reads_with_a_local_origin() {
         ("parallel", 2),
         ("endpoints", 2),
         ("throughput", 3),
-        ("load", 3),
+        ("load", 6),
     ] {
         let table = &report.tables[part];
         assert_eq!(table.baseline, "peryx");
         assert_eq!(table.parties[1].name, "direct");
         assert_eq!(table.parties[0].version, env!("CARGO_PKG_VERSION"));
         assert_eq!(table.rows.len(), if part == "load" { count + 2 } else { count });
+        if part == "load" {
+            for i in 0..3 {
+                for (response, scheduled) in table.rows[i].cells.iter().zip(&table.rows[i + 3].cells) {
+                    assert!(response.value.unwrap() <= scheduled.value.unwrap());
+                }
+            }
+        }
         for row in &table.rows[..count] {
             for cell in &row.cells {
                 assert_eq!(cell.samples.len(), 1);
@@ -84,7 +91,11 @@ async fn compares_locked_installs_and_http_reads_with_a_local_origin() {
             }
         }
     }
-    let rss = &report.tables["load"].rows[4];
+    let rss = report.tables["load"]
+        .rows
+        .iter()
+        .find(|row| row.name == "server peak memory")
+        .unwrap();
     assert!(rss.cells[0].value.unwrap() > 0.0);
     assert!(rss.cells[1].value.is_none());
 }

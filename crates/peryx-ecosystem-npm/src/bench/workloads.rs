@@ -121,23 +121,33 @@ pub(super) async fn load(http: &Client, registry: &str, pin: &Pin<'_>) -> anyhow
     let url = format!("{registry}/{}", pin.name);
     get(http, &url).await?;
     let start = tokio::time::Instant::now();
-    let mut latencies = stream::iter(0..1000)
+    let latencies = stream::iter(0..1000)
         .map(|index| {
             let scheduled = start + Duration::from_millis(2 * index);
             let url = &url;
             async move {
                 tokio::time::sleep_until(scheduled).await;
+                let sent = tokio::time::Instant::now();
                 get(http, url).await?;
-                Ok::<_, anyhow::Error>(scheduled.elapsed().as_secs_f64() * 1e6)
+                let received = tokio::time::Instant::now();
+                Ok::<_, anyhow::Error>((
+                    (received - scheduled).as_secs_f64() * 1e6,
+                    (received - sent).as_secs_f64() * 1e6,
+                ))
             }
         })
         .buffer_unordered(1000)
         .try_collect::<Vec<_>>()
         .await?;
+    let (mut latencies, mut responses): (Vec<_>, Vec<_>) = latencies.into_iter().unzip();
     latencies.sort_unstable_by(f64::total_cmp);
+    responses.sort_unstable_by(f64::total_cmp);
     Ok(vec![
-        ("p50", Metric::Amount("µs"), latencies[499]),
-        ("p95", Metric::Amount("µs"), latencies[949]),
-        ("p99", Metric::Amount("µs"), latencies[989]),
+        ("response p50", Metric::Amount("µs"), responses[499]),
+        ("response p95", Metric::Amount("µs"), responses[949]),
+        ("response p99", Metric::Amount("µs"), responses[989]),
+        ("scheduled p50", Metric::Amount("µs"), latencies[499]),
+        ("scheduled p95", Metric::Amount("µs"), latencies[949]),
+        ("scheduled p99", Metric::Amount("µs"), latencies[989]),
     ])
 }
