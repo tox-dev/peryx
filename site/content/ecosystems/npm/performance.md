@@ -1,8 +1,11 @@
 +++
 title = "Performance"
-description = "Compare Peryx and Verdaccio on locked npm installs, parallel CI, tarball throughput and metadata latency."
+description = "Compare npm installs, tarball throughput and metadata latency on Peryx, Verdaccio, Nexus, GitLab and Gitea."
 weight = 2
 +++
+
+For packages you publish yourself, see [hosted registries](#hosted-registries). The proxy results below cover cold and
+warm caches.
 
 A cold `npm ci` took **274 ms** through Peryx and **275 ms** through Verdaccio. The ranges overlapped. With four
 simultaneous cold installs, Peryx finished in **297 ms** and Verdaccio in **321 ms**. With warm caches the two servers
@@ -15,14 +18,20 @@ Peryx spent time before the optimization.
 ## Compared registries
 
 The same `npm ci` clients connect over loopback to a Peryx cached index, a Verdaccio proxy or the local upstream
-directly. The **direct** column shows how much work remains when you remove the proxy. It still includes HTTP, integrity
-checks, decompression and writing `node_modules` for installs. The upstream holds all packages in memory. These numbers
-measure proxy overhead and cache hits on one machine. A remote upstream adds network time on a miss.
+directly. **Direct** is a local HTTP fixture in the benchmark process. It keeps tarball bytes and a one-version metadata
+document in memory. It serializes that document for each request. The runner downloads the packages from npmjs.org
+before timing starts.
 
-Each table shows the median of six rounds. Server order rotates so each server runs first twice. A ratio of `2x` means
-twice the Peryx value. Lower times and higher rates are better. Green cells include results whose ranges overlap the
-fastest result. Hover over a cell to see its range. The file `site/data/ecosystems/npm/bench/report.toml` contains every
-sample.
+A warm Peryx request still checks access and policy, loads the package record and checks freshness. For metadata it
+rewrites tarball URLs to point at the requested index. For a download it checks revocation and reads the stored blob.
+The fixture skips this work. At 500 requests per second the median metadata response took **36 µs** from the fixture and
+**75 µs** from Peryx. A warm install took **243 ms** directly and **244 ms** through Peryx. In both cases npm verifies,
+unpacks and writes the same files. A remote upstream adds network time on a miss.
+
+Each proxy table shows the median of six rounds. Server order rotates so each server runs first twice. A ratio of `2x`
+means twice the Peryx value. Lower times and higher rates are better. Green cells include results whose ranges overlap
+the fastest result. Hover over a cell to see its range. The file `site/data/ecosystems/npm/bench/report.toml` contains
+every sample.
 
 ## Locked installs
 
@@ -105,6 +114,47 @@ Verdaccio at 193 MB, taking the median of each server's six peaks.
 
 {{<bench file="load" owner="npm" />}}
 
+## Hosted registries
+
+We published the five pinned packages to each registry and ran one untimed install per server. The following tables show
+medians over five rounds, rotating the first server each round. The servers stayed running and each client started with
+an empty npm cache. These measurements cover anonymous reads. They exclude publication time.
+
+Peryx 2026.1118.1 and Verdaccio 7.2.0 ran on the host. Nexus Repository OSS 3.70.4-02, GitLab CE 19.6.3 and Gitea 28.4.0
+ran in separate containers on the same machine. Traffic to those three crossed a Docker bridge. GitLab used two Puma
+workers. Server configuration and the network path can both affect the comparison. The runner has no process IDs for
+external servers, so it omits CPU and memory rows.
+
+Artifactory OSS 7.161.26 listed the local npm repository, but authenticated publication to the
+[documented npm endpoint](https://docs.jfrog.com/artifactory/docs/npm-repositories) returned HTTP 404. We could not run
+the same workload there.
+
+### Hosted installs
+
+Nexus had the lowest median for one install and Peryx for four. The ranges for Peryx, Nexus and Verdaccio overlapped in
+both tests.
+
+{{<bench file="hosted_install" owner="npm" />}}
+
+{{<bench file="hosted_parallel" owner="npm" />}}
+
+### Hosted tarballs
+
+Peryx led on one stream. With eight streams Nexus reached **8,400 MB/s** and Peryx **7,702 MB/s**. Peryx varied from
+1,391 to 9,725 MB/s across the five rounds.
+
+{{<bench file="hosted_throughput" owner="npm" />}}
+
+### Hosted metadata
+
+Peryx served **67,784 requests/s** for TypeScript metadata. GitLab served **183 requests/s** with eight requests in
+flight. The latency test offered 500 requests/s, so requests queued on this GitLab instance. Its p99 of **3.56 s**
+includes that wait. Use a lower request rate to measure GitLab latency under lighter load.
+
+{{<bench file="hosted_endpoints" owner="npm" />}}
+
+{{<bench file="hosted_load" owner="npm" />}}
+
 ## Benchmark host
 
 The runner samples the server process tree every 200 ms during the two-second latency test. Shorter workloads can finish
@@ -129,6 +179,25 @@ cargo run --locked --profile bench -p peryx-ecosystem-npm --features bench --bin
 
 Use `--only peryx,verdaccio` to omit the direct baseline. For a closer estimate of build times on your network,
 [repeat the locked install with your own project](@/ecosystems/npm/guides/ci-cache.md).
+
+### Running the hosted comparison
+
+Use isolated registries with anonymous reads and no upstream forwarding. Publish the original tarballs listed in
+`crates/peryx-ecosystem-npm/src/bench/fixture.rs` without repacking them. Each publish document has one version, a
+`latest` tag and a base64 attachment named `<name>-<version>.tgz`. Include the scope in the attachment key for
+`@types/estree`. GitLab uses that full key in its project download URL. The runner checks each tarball against its
+pinned SHA-512 digest and rejects redirects before it starts timing.
+
+Set the variables below to the registry roots you would pass to `npm ci --registry`. For GitLab use the project endpoint
+ending in `/api/v4/projects/<id>/packages/npm`. Leave out servers you do not have. To include an npm-enabled Artifactory
+instance, add `--hosted "artifactory=$ARTIFACTORY_URL"`.
+
+```shell
+cargo run --locked --profile bench -p peryx-ecosystem-npm --features bench --bin peryx-bench-npm -- \
+  --rounds 5 --scratch "$PWD/.tox/bench/scratch" --skip machine --report .tox/bench/hosted.toml \
+  --hosted "peryx=$PERYX_URL" --hosted "verdaccio=$VERDACCIO_URL" --hosted "nexus=$NEXUS_URL" \
+  --hosted "gitlab=$GITLAB_URL" --hosted "gitea=$GITEA_URL"
+```
 
 ## In-process benchmarks
 
