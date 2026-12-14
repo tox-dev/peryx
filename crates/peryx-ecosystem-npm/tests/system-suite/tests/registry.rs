@@ -1058,9 +1058,11 @@ async fn search_follows_hosted_precedence_and_protection() {
     doc["versions"]["1.0.0"]["description"] = json!("Private library");
     request(&router, "PUT", "/local/external", &doc.to_string(), StatusCode::CREATED).await;
     let found = get_json(&router, "/team/npm/-/v1/search?text=private+Library").await;
+    let published = get_json(&router, "/local/external").await["time"]["1.0.0"].clone();
+    assert!(published.as_str().unwrap().ends_with('Z'));
     assert_eq!(
         found["objects"][0]["package"],
-        json!({"name":"external","version":"1.0.0","description":"Private library","maintainers":[]})
+        json!({"name":"external","version":"1.0.0","description":"Private library","maintainers":[],"date":published})
     );
     assert_eq!(get_json(&router, global).await["results"][0]["type"], "uploaded");
     request(
@@ -1374,4 +1376,76 @@ fn npm_openapi_distinguishes_publishing_from_reading() {
             .iter()
             .any(|p| p["name"] == "text")
     );
+}
+
+#[tokio::test]
+async fn cache_maintenance_preserves_hosted_versions() {
+    use peryx_ecosystem_npm::ECOSYSTEM;
+    let dir = tempfile::tempdir().unwrap();
+    let upstream = MockServer::start().await;
+    let state = build_state(&config(&dir, &upstream.uri(), false)).unwrap();
+    let router = router_for(state.clone(), Router::new());
+    Mock::given(path("/pkg"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(package("pkg", "1.0.0", "https://example.test/file")))
+        .expect(1)
+        .mount(&upstream)
+        .await;
+    request(&router, "GET", "/remote/pkg", "", StatusCode::OK).await;
+    for version in ["1.0.0", "2.0.0"] {
+        request(
+            &router,
+            "PUT",
+            "/local/pkg",
+            &publish("pkg", version).to_string(),
+            StatusCode::CREATED,
+        )
+        .await;
+    }
+    let drivers = state.driver_set();
+    let meta = &state.serving.meta;
+    let summary = drivers
+        .get_index_summary(&ECOSYSTEM)
+        .unwrap()
+        .summarize_indexes(meta, &["local".into(), "remote".into()], 1)
+        .unwrap();
+    assert_eq!(summary["remote"].resource_count, 1);
+    assert_eq!(summary["local"].write_count, 2);
+    assert_eq!(summary["local"].recent_writes.len(), 1);
+    assert!(summary["local"].recent_writes[0].written_at.is_some());
+    let inspect = drivers
+        .cache_inspect_drivers()
+        .find(|(id, _)| **id == ECOSYSTEM)
+        .unwrap()
+        .1;
+    let pages = inspect.served_cache_pages(&state.serving, &["remote"]).unwrap();
+    assert_eq!(pages[0].resource, "pkg");
+    assert!(pages[0].record_bytes > pages[0].body_bytes);
+    let purge = drivers.get_cache_purge(&ECOSYSTEM).unwrap();
+    for apply in [false, true] {
+        let report = purge
+            .purge_served_resource(state.serving.clone(), "remote", "pkg", apply)
+            .await
+            .unwrap();
+        assert_eq!(report.categories[0].1, 1);
+        assert_eq!(
+            inspect.served_cache_record_counts(&state.serving).unwrap()[0].1,
+            u64::from(!apply)
+        );
+    }
+    assert_eq!(get_json(&router, "/local/pkg/latest").await["version"], "2.0.0");
+    let fsck = drivers.fsck_drivers().find(|(id, _)| **id == ECOSYSTEM).unwrap().1;
+    let mut report = Vec::new();
+    assert_eq!(
+        fsck.fsck_metadata(meta, &state.serving.blobs, &state.serving.indexes, &mut report)
+            .unwrap(),
+        0
+    );
+    meta.put_driver_value("npm:cached/remote/pkg", b"invalid").unwrap();
+    assert!(inspect.served_cache_pages(&state.serving, &["remote"]).is_err());
+    assert_eq!(
+        fsck.fsck_metadata(meta, &state.serving.blobs, &state.serving.indexes, &mut report)
+            .unwrap(),
+        1
+    );
+    assert!(String::from_utf8(report).unwrap().contains("npm:cached/remote/pkg"));
 }

@@ -76,6 +76,9 @@ fn lookup(ctx: &IndexerCtx<'_>, position: usize, name: &str) -> Result<Option<Hi
             }
         }
         let mut package = json!({"name":name,"version":version,"maintainers":maintainers});
+        if let Some(date) = record.package.time.get(version).and_then(Value::as_str) {
+            package["date"] = date.into();
+        }
         for field in ["description", "keywords", "license", "author", "deprecated"] {
             if let Some(value) = manifest.get(field) {
                 package[field] = value.clone();

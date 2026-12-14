@@ -11,6 +11,8 @@ pub struct Package {
     #[serde(rename = "dist-tags")]
     pub tags: BTreeMap<String, String>,
     pub versions: BTreeMap<String, Value>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub time: BTreeMap<String, Value>,
     #[serde(flatten)]
     pub fields: Map<String, Value>,
 }

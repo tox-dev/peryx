@@ -371,6 +371,11 @@ async fn publish(
     } else {
         record.package.name = package.name;
         record.package.fields.extend(package.fields);
+        let date = time::OffsetDateTime::from_unix_timestamp((state.clock)())
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+            .format(&time::format_description::well_known::Rfc3339)
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        record.package.time.insert(version.clone(), date.into());
         record.package.versions.insert(version.clone(), manifest);
         if let Some(bundle) = provenance {
             record.attestations.insert(version.clone(), bundle);
