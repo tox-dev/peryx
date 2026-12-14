@@ -7,7 +7,29 @@ license.workspace = true
 repository.workspace = true
 description = "npm registry support for peryx"
 
+[features]
+default = []
+bench = [
+  "dep:clap",
+  "dep:futures-util",
+  "dep:peryx-bench",
+  "dep:peryx-bench-core",
+  "dep:reqwest",
+  "dep:tempfile",
+  "tokio/macros",
+  "tokio/net",
+  "tokio/process",
+  "tokio/rt-multi-thread",
+  "tokio/time",
+]
+
 [dependencies]
+clap = { workspace = true, optional = true }
+futures-util = { workspace = true, optional = true }
+peryx-bench = { workspace = true, optional = true }
+peryx-bench-core = { workspace = true, optional = true }
+reqwest = { workspace = true, optional = true }
+tempfile = { workspace = true, optional = true }
 peryx-core.workspace = true
 peryx-driver.workspace = true
 peryx-ha.workspace = true
@@ -41,11 +63,20 @@ utoipa.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+peryx-test-support.workspace = true
+tar.workspace = true
 criterion = { workspace = true, features = ["async_tokio"] }
 peryx-http.workspace = true
 tempfile.workspace = true
 tower = { workspace = true, features = ["util"] }
 wiremock.workspace = true
+
+[[bin]]
+name = "peryx-bench-npm"
+path = "src/bin/peryx-bench-npm.rs"
+required-features = ["bench"]
+test = false
+bench = false
 
 [[bench]]
 name = "registry"

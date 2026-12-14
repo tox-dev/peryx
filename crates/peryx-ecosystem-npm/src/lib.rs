@@ -10,6 +10,8 @@ use peryx_plugin_registry::PluginRegistration;
 
 mod admin;
 mod audit;
+#[cfg(feature = "bench")]
+pub mod bench;
 mod cache;
 mod commit;
 mod openapi;
