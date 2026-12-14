@@ -1,6 +1,6 @@
 [build-system]
-build-backend = "python_sbom.backend"
-requires = [ "maturin<2,>=1.14.1", "python-sbom>=0.3" ]
+build-backend = "python_sbom_backend:maturin"
+requires = [ "maturin<2,>=1.14.1", "python-sbom-backend>=0.1" ]
 
 [project]
 name = "peryx"
@@ -38,7 +38,8 @@ urls.Source = "https://github.com/tox-dev/peryx"
 build = [
   "cython>=3",
   "maturin<2,>=1.14.1",
-  "python-sbom>=0.3",
+  "python-sbom>=0.6",
+  "python-sbom-backend>=0.1",
   "setuptools>=80",
 ]
 release-notes = [
@@ -66,7 +67,6 @@ bindings = "bin"
 manifest-path = "crates/peryx/Cargo.toml"
 
 [tool.python-sbom]
-build-backend = "maturin"
 supplier = { name = "tox-dev", url = [ "https://github.com/tox-dev" ] }
 
 [tool.nab]
@@ -75,6 +75,10 @@ base-group = "project-runtime"
 uploaded-prior-to = "P7D"
 # expires 2026-12-29
 packages.release-creator.uploaded-prior-to = 2026-12-14T03:33:00Z
+# expires 2026-12-29
+packages.python-sbom.uploaded-prior-to = 2026-12-14T23:04:06Z
+# expires 2026-12-29
+packages.python-sbom-backend.uploaded-prior-to = 2026-12-14T23:46:04Z
 decision-order = "stable"
 
 [tool.nab.matrix]

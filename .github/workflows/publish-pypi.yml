@@ -67,7 +67,7 @@ jobs:
           [[ -z $COMPATIBILITY ]] || args+=(--compatibility "$COMPATIBILITY")
           [[ -z $USE_ZIG ]] || args+=(--zig)
           just --no-deps package-wheel "${args[@]}"
-      # maturin build bypasses the python_sbom.backend wrapper, so describe the wheel after the fact. embed lists the
+      # maturin build bypasses the Python build backend, so describe the wheel after the fact. embed lists the
       # packages of the environment it runs in as the build tools, and this is the one maturin built the wheel from.
       - name: 📝 Write the SBOM into the wheel
         shell: bash
