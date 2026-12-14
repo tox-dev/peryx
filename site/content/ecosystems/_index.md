@@ -11,7 +11,7 @@ combines indexes from one ecosystem.
 
 Use the owner pages for setup and protocol reference:
 
-- [npm](/ecosystems/npm/) for JavaScript and TypeScript packages
+- [npm](/ecosystems/npm/): JavaScript and TypeScript
 - [OCI](/ecosystems/oci/): Docker
 - [PyPI](/ecosystems/pypi/): Python
 

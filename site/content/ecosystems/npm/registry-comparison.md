@@ -49,6 +49,9 @@ services were deployed for testing.
 
 ## Testing a migration
 
+Follow the [cutover guide](@/ecosystems/npm/migration/from-registry.md) and check the following cases before retiring
+the old route.
+
 1. Publish a scoped package with a prerelease tag. Confirm that `npm view` returns a tarball URL on the virtual route.
 1. Install by tag, move the tag and run `npm ci` with the original lockfile. The locked version must stay unchanged.
 1. Install an upstream dependency, restart offline and repeat with an empty client cache. Check that a version whose
