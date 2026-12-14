@@ -11,6 +11,7 @@ use peryx_plugin_registry::PluginRegistration;
 mod audit;
 mod cache;
 mod commit;
+mod openapi;
 mod package;
 mod protocol;
 mod search;
@@ -145,9 +146,9 @@ impl EcosystemOpenApi for Npm {
     fn paths(
         &self,
         paths: utoipa::openapi::PathsBuilder,
-        _: peryx_driver::route_auth::ReadExposure,
+        reads: peryx_driver::route_auth::ReadExposure,
     ) -> utoipa::openapi::PathsBuilder {
-        paths
+        openapi::paths(paths, reads)
     }
 }
 

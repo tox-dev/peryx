@@ -1355,3 +1355,18 @@ async fn provenance_binds_the_scoped_name_and_tarball() {
     .await;
     request(&router, "GET", proof, "", StatusCode::NOT_FOUND).await;
 }
+
+#[test]
+fn npm_openapi_distinguishes_publishing_from_reading() {
+    let spec: Value = serde_json::from_str(&peryx::api::openapi_json()).unwrap();
+    let endpoint = &spec["paths"]["/{route}/{package}"];
+    assert!(endpoint["put"]["responses"]["409"].is_object());
+    assert!(endpoint["get"]["responses"]["200"].is_object());
+    assert!(
+        spec["paths"]["/{route}/-/v1/search"]["get"]["parameters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["name"] == "text")
+    );
+}
