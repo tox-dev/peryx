@@ -68,26 +68,38 @@ impl Record {
         let bytes = self.encode(StatusCode::BAD_GATEWAY)?;
         state
             .meta
-            .put_driver_value(key, &bytes)
+            .commit_driver_cache_txn(|txn| txn.put_local(key, &bytes))
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         crate::search::invalidate(state, Some((key, &self.package.name)));
         Ok(())
     }
 
-    pub async fn add(&mut self, state: &ServingState, version: &str, bytes: &[u8]) -> Result<(), StatusCode> {
-        let digest = Digest::of(bytes);
+    pub async fn add(
+        &mut self,
+        state: &ServingState,
+        key: &str,
+        version: &str,
+        staged: peryx_storage::blob::BlobStaged,
+    ) -> Result<(), StatusCode> {
+        let digest = staged.digest().clone();
         check_digest(state, &digest)?;
-        state
-            .blobs
-            .put_bytes_as(bytes, &digest)
-            .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        self.blobs.insert(version.to_owned(), digest.as_str().to_owned());
+        self.sizes.insert(version.to_owned(), staged.len());
+        let data = self.encode(StatusCode::BAD_GATEWAY)?;
+        staged.commit().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         state
             .meta
-            .record_committed_placement(digest.as_str(), peryx_ha::ArtifactSource::Proxy);
+            .commit_driver_cache_txn(|txn| {
+                txn.put_local(key, &data)?;
+                txn.put_artifact_placement(
+                    digest.as_str(),
+                    peryx_ha::ArtifactPlacement::record(peryx_ha::ArtifactSource::Proxy, true),
+                );
+                Ok::<_, MetaError>(())
+            })
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         crate::search::placed(state, digest.as_str());
-        self.blobs.insert(version.to_owned(), digest.as_str().to_owned());
-        self.sizes.insert(version.to_owned(), bytes.len() as u64);
+        crate::search::invalidate(state, Some((key, &self.package.name)));
         Ok(())
     }
 

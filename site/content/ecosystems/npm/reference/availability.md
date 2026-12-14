@@ -27,3 +27,7 @@ charging quota twice. Repacking the project can change the digest.
 
 Each node fills its own upstream cache. A successful install through a load balancer only checks the node that handled
 the request. [Repeat the offline check](@/ecosystems/npm/guides/ci-cache.md) on each node that will serve builds.
+
+As with the [freshness cache](@/core/availability/failover-recovery.md), a crash can lose a recent entry before the next
+durable commit. After an unclean shutdown, repeat the offline check while the upstream is still reachable. Hosted
+publishes follow the durability mode in the table above.

@@ -7,7 +7,13 @@ use crate::store::Record;
 
 pub const MAX_TARBALL: usize = 100 * 1024 * 1024;
 
-pub async fn load(state: &ServingState, index: &Index, key: &str, name: &str) -> Result<Option<Record>, StatusCode> {
+pub async fn load(
+    state: &ServingState,
+    index: &Index,
+    key: &str,
+    name: &str,
+    requested: Option<&str>,
+) -> Result<Option<Record>, StatusCode> {
     let mut stored = Record::load(&state.meta, key)?;
     if !matches!(index.kind, IndexKind::Cached { .. }) {
         return Ok(stored);
@@ -69,6 +75,7 @@ pub async fn load(state: &ServingState, index: &Index, key: &str, name: &str) ->
             return Err(StatusCode::BAD_GATEWAY);
         }
         source.mark_healthy();
+        let first_fill = stored.is_none() && requested.is_some_and(|version| package.versions.contains_key(version));
         let mut record = stored.unwrap_or_default();
         record.blobs.retain(|version, _| {
             package
@@ -84,7 +91,9 @@ pub async fn load(state: &ServingState, index: &Index, key: &str, name: &str) ->
         record.fresh_secs = policy.fresh_secs;
         record.must_revalidate = policy.must_revalidate.unwrap_or(false);
         if policy.storable {
-            record.save(state, key)?;
+            if !first_fill {
+                record.save(state, key)?;
+            }
         } else {
             evict(state, key, name)?;
             record.transient = true;
@@ -134,9 +143,6 @@ pub async fn download(
         .fetch_limited_with_headers(url.as_str(), MAX_TARBALL)
         .await
         .map_err(|_| StatusCode::BAD_GATEWAY)?;
-    if !verified(dist, &bytes) {
-        return Err(StatusCode::BAD_GATEWAY);
-    }
     for &position in composed {
         state
             .index_at(position)
@@ -144,11 +150,28 @@ pub async fn download(
             .check_size(PolicyAction::Cached, name, bytes.len() as u64)
             .map_err(|_| StatusCode::FORBIDDEN)?;
     }
-    if record.transient || !peryx_upstream::response_cache_policy(&headers).storable {
-        crate::store::check_digest(state, &peryx_core::Digest::of(&bytes))?;
+    let writer = if record.transient || !peryx_upstream::response_cache_policy(&headers).storable {
+        None
     } else {
-        record.add(state, version, &bytes).await?;
-        record.save(state, key)?;
+        let mut writer = state
+            .blobs
+            .begin()
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        writer
+            .write_chunk(bytes.clone())
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        Some(writer)
+    };
+    if !verified(dist, &bytes) {
+        return Err(StatusCode::BAD_GATEWAY);
+    }
+    if let Some(writer) = writer {
+        let staged = writer.finish().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        record.add(state, key, version, staged).await?;
+    } else {
+        crate::store::check_digest(state, &peryx_core::Digest::of(&bytes))?;
     }
     Ok(bytes)
 }

@@ -141,6 +141,11 @@ async fn read(
     for &pos in &composed {
         permit(state, state.index_at(pos), credential.as_ref(), name, Action::Read)?;
     }
+    let requested = rest
+        .strip_prefix("-/")
+        .and_then(|file| file.strip_prefix(basename(name)))
+        .and_then(|s| s.strip_prefix('-'))
+        .and_then(|s| s.strip_suffix(".tgz"));
     for leaf in leaf_order(&state.indexes, &[position]) {
         let index = state.index_at(leaf);
         if matches!(index.kind, IndexKind::Cached { .. }) {
@@ -154,7 +159,7 @@ async fn read(
         }
         let key = key(index, name);
         let _guard = flight_gate(&state.cache.inflight, &key).lock().await;
-        let Some(mut record) = cache::load(state, index, &key, name).await? else {
+        let Some(mut record) = cache::load(state, index, &key, name, requested).await? else {
             continue;
         };
         if let Some((_, version)) = attestation {
@@ -167,11 +172,8 @@ async fn read(
         if tags.is_some() && rest.is_empty() {
             return Ok(Json(record.package.tags).into_response());
         }
-        if let Some(file) = rest.strip_prefix("-/") {
-            let version = file
-                .strip_prefix(basename(name))
-                .and_then(|s| s.strip_prefix('-'))
-                .and_then(|s| s.strip_suffix(".tgz"))
+        if rest.starts_with("-/") {
+            let version = requested
                 .filter(|v| record.package.versions.contains_key(*v))
                 .ok_or(StatusCode::NOT_FOUND)?;
             if let Some(hex) = record.blobs.get(version) {

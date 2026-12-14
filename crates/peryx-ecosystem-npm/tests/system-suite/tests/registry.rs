@@ -267,6 +267,7 @@ async fn corrupt_upstream_bytes_are_never_cached() {
         )
         .await;
     }
+    assert_eq!(get_json(&router, "/remote/-/v1/search").await["total"], 0);
 }
 
 #[rstest]
@@ -1925,4 +1926,54 @@ async fn search_recovers_when_missing_versions_exceed_the_tracking_limit() {
     )
     .await;
     assert_eq!(get_json(&router, search).await["total"], 1);
+}
+
+#[tokio::test]
+async fn locked_install_commits_one_reference_with_local_placement() {
+    let dir = tempfile::tempdir().unwrap();
+    let upstream = MockServer::start().await;
+    let url = upstream.uri();
+    Mock::given(path("/pkg"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(package("pkg", "1.0.0", &format!("{url}/bytes"))))
+        .expect(1)
+        .mount(&upstream)
+        .await;
+    Mock::given(path("/bytes"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes("contents"))
+        .expect(1)
+        .mount(&upstream)
+        .await;
+    let state = build_state(&config(&dir, &url, false)).unwrap();
+    let router = router_for(state.clone(), Router::new());
+    let meta = &state.serving.meta;
+    let revision = meta.reference_revision().unwrap();
+    let serial = meta.current_serial().unwrap();
+    let path = "/remote/pkg/-/pkg-1.0.0.tgz";
+    assert_eq!(request(&router, "GET", path, "", StatusCode::OK).await, "contents");
+    assert_eq!(meta.reference_revision().unwrap(), revision + 1);
+    assert_eq!(meta.current_serial().unwrap(), serial);
+    assert_eq!(
+        get_json(&router, "/remote/+search?q=pkg&availability=local").await["total"],
+        1
+    );
+    assert_eq!(get_json(&router, "/remote/pkg/latest").await["version"], "1.0.0");
+}
+
+#[tokio::test]
+async fn metadata_alone_cannot_satisfy_an_offline_install() {
+    let dir = tempfile::tempdir().unwrap();
+    let upstream = MockServer::start().await;
+    let url = upstream.uri();
+    Mock::given(path("/pkg"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(package("pkg", "1.0.0", &format!("{url}/bytes"))))
+        .expect(1)
+        .mount(&upstream)
+        .await;
+    {
+        let router = registry(&dir, &url, false);
+        assert_eq!(get_json(&router, "/remote/pkg/latest").await["version"], "1.0.0");
+    }
+    let router = registry(&dir, &url, true);
+    assert_eq!(get_json(&router, "/remote/pkg/latest").await["version"], "1.0.0");
+    request(&router, "GET", "/remote/pkg/-/pkg-1.0.0.tgz", "", StatusCode::NOT_FOUND).await;
 }
