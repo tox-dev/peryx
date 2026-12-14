@@ -197,8 +197,17 @@ pub trait CacheRefresher: Send + Sync {
     async fn refresh_stale(&self, state: Arc<ServingState>) -> Result<RefreshSweep, String>;
 }
 
+pub trait ReplicaCache: Send + Sync {
+    fn blobs_placed(&self, state: &ServingState, committed: &[peryx_ha::BlobCommit]);
+    fn invalidate_checkpoint(&self, state: &ServingState);
+}
+
 /// Replicated-view rebuild capability for replica followers.
 pub trait ReplicatedApplyDriver: Send + Sync {
+    fn replica_cache(&self) -> Option<&dyn ReplicaCache> {
+        None
+    }
+
     /// Brings this ecosystem's derived views up to `changed_keys` and returns the subset whose search
     /// documents are current once it returns.
     ///
@@ -694,6 +703,11 @@ impl<'a> RuntimeInstallContext<'a> {
             lexicons,
             http_routes,
         }
+    }
+
+    #[must_use]
+    pub const fn upstream_routes(&self) -> &HashMap<String, peryx_upstream::UpstreamRouter> {
+        &self.serving.upstream_routes
     }
 
     #[must_use]

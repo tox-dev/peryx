@@ -102,6 +102,7 @@ jobs:
             case "$path" in
             Cargo.toml | Cargo.lock | CHANGELOG.md | .changeset/*.md | site/static/openapi.json) ;;
             crates/peryx-ecosystem-oci/fuzz/Cargo.toml | crates/peryx-ecosystem-pypi/fuzz/Cargo.toml) ;;
+            crates/peryx-ecosystem-npm/tests/system-suite/Cargo.toml) ;;
             crates/peryx-ecosystem-oci/tests/system-suite/Cargo.toml) ;;
             crates/peryx-ecosystem-pypi/tests/system-suite/Cargo.toml) ;;
             *)

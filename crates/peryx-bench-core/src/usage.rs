@@ -51,11 +51,7 @@ impl Usage {
         Self::watch_with(
             SAMPLE_INTERVAL,
             Box::new(move || {
-                system.refresh_processes_specifics(
-                    ProcessesToUpdate::All,
-                    true,
-                    ProcessRefreshKind::nothing().with_cpu().with_memory(),
-                );
+                refresh_processes(&mut system);
                 process_tree_sample(&system, root)
             }),
         )
@@ -137,6 +133,15 @@ fn sample(
             Ok(()) | Err(RecvTimeoutError::Disconnected) => return Ok(()),
         }
     }
+}
+
+fn refresh_processes(system: &mut System) {
+    // Linux tasks share the process's resident memory. Counting each thread multiplies its RSS.
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing().with_cpu().with_memory().without_tasks(),
+    );
 }
 
 fn process_tree_sample(system: &System, root: Pid) -> anyhow::Result<(u64, u64)> {

@@ -46,6 +46,10 @@ struct Arguments {
     #[arg(long, value_name = "PATH")]
     report: Option<PathBuf>,
 
+    /// Write the host profile separately from the shared documentation profile.
+    #[arg(long, value_name = "PATH")]
+    machine_report: Option<PathBuf>,
+
     #[arg(long, value_name = "PATH")]
     scratch: Option<PathBuf>,
 
@@ -60,6 +64,7 @@ struct Cli {
     skip: Vec<String>,
     only: String,
     report: Option<PathBuf>,
+    machine_report: Option<PathBuf>,
     scratch: Option<PathBuf>,
     mode: Option<Mode>,
     matches: clap::ArgMatches,
@@ -202,7 +207,6 @@ pub struct Runner {
 struct Core {
     process: Box<dyn Process>,
     comparator: Box<dyn Comparator>,
-    http: reqwest::Client,
     root: PathBuf,
     machine: MachineProfile,
 }
@@ -245,6 +249,7 @@ where
         skip: arguments.skip,
         only: arguments.only,
         report: arguments.report,
+        machine_report: arguments.machine_report,
         scratch: arguments.scratch,
         mode: arguments.mode,
         matches,
@@ -258,22 +263,28 @@ impl Core {
         root: PathBuf,
         machine: MachineProfile,
     ) -> Self {
-        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         Self {
             process: Box::new(process),
             comparator: Box::new(comparator),
-            http: reqwest::Client::new(),
             root,
             machine,
         }
     }
 
     async fn run(&self, cli: Cli) -> anyhow::Result<()> {
+        let external = cli.suite.external_servers(&cli.matches);
         if let Some(Mode::Ab { base, head_first }) = &cli.mode {
+            if external {
+                bail!("ab requires locally built servers");
+            }
             return self.ab(base, *head_first, &cli).await;
         }
         let context = BenchmarkContext::with_scratch(
-            self.ensure_peryx_built()?,
+            if external {
+                PathBuf::new()
+            } else {
+                self.ensure_peryx_built()?
+            },
             cli.report
                 .clone()
                 .unwrap_or_else(|| self.root.join("site/data/bench/report.toml")),
@@ -287,7 +298,11 @@ impl Core {
     async fn run_suite(&self, context: &BenchmarkContext, cli: &Cli) -> anyhow::Result<()> {
         std::fs::create_dir_all(context.scratch())?;
         if !cli.skip.iter().any(|part| part == "machine") {
-            self.machine.publish(Some(context.scratch())).await?;
+            let mut machine = self.machine.clone();
+            if let Some(path) = &cli.machine_report {
+                machine.path.clone_from(path);
+            }
+            machine.publish(Some(context.scratch())).await?;
         }
         cli.suite
             .run(BenchmarkRun {
@@ -295,7 +310,7 @@ impl Core {
                 rounds: cli.rounds,
                 skip: &cli.skip,
                 only: &cli.only,
-                http: &self.http,
+                http: &peryx_bench_core::servers::http_client()?,
                 matches: &cli.matches,
             })
             .await

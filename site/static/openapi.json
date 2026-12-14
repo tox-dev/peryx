@@ -7990,6 +7990,412 @@
         ]
       }
     },
+    "/{route}/-/npm/v1/attestations/{spec}": {
+      "get": {
+        "parameters": [
+          {
+            "description": "The index route, for example `team/catalog`",
+            "example": "team/catalog",
+            "in": "path",
+            "name": "route",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Package name and version",
+            "example": "widgets@1.0.0",
+            "in": "path",
+            "name": "spec",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Fetch a publisher's provenance bundle"
+          },
+          "401": {
+            "description": "Supply a registry access token"
+          }
+        },
+        "security": [
+          {
+            "indexAccessToken": []
+          },
+          {
+            "bearerGrant": []
+          }
+        ],
+        "summary": "Fetch a publisher's provenance bundle",
+        "tags": [
+          "npm"
+        ]
+      }
+    },
+    "/{route}/-/npm/v1/security/advisories/bulk": {
+      "post": {
+        "parameters": [
+          {
+            "description": "The index route, for example `team/catalog`",
+            "example": "team/catalog",
+            "in": "path",
+            "name": "route",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Check dependency versions against the configured advisory source"
+          },
+          "401": {
+            "description": "Supply a registry access token"
+          }
+        },
+        "security": [
+          {
+            "indexAccessToken": []
+          },
+          {
+            "bearerGrant": []
+          }
+        ],
+        "summary": "Check dependency versions against the configured advisory source",
+        "tags": [
+          "npm"
+        ]
+      }
+    },
+    "/{route}/-/package/{package}/dist-tags": {
+      "get": {
+        "parameters": [
+          {
+            "description": "The index route, for example `team/catalog`",
+            "example": "team/catalog",
+            "in": "path",
+            "name": "route",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Package name with an optional encoded scope",
+            "example": "@team%2fwidgets",
+            "in": "path",
+            "name": "package",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "List distribution tags"
+          },
+          "401": {
+            "description": "Supply a registry access token"
+          }
+        },
+        "security": [
+          {
+            "indexAccessToken": []
+          },
+          {
+            "bearerGrant": []
+          }
+        ],
+        "summary": "List distribution tags",
+        "tags": [
+          "npm"
+        ]
+      }
+    },
+    "/{route}/-/package/{package}/dist-tags/{tag}": {
+      "delete": {
+        "parameters": [
+          {
+            "description": "The index route, for example `team/catalog`",
+            "example": "team/catalog",
+            "in": "path",
+            "name": "route",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Package name with an optional encoded scope",
+            "example": "@team%2fwidgets",
+            "in": "path",
+            "name": "package",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Distribution tag",
+            "example": "beta",
+            "in": "path",
+            "name": "tag",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Remove a distribution tag"
+          },
+          "401": {
+            "description": "Supply a registry access token"
+          }
+        },
+        "security": [
+          {
+            "writeToken": []
+          },
+          {
+            "bearerGrant": []
+          }
+        ],
+        "summary": "Remove a distribution tag",
+        "tags": [
+          "npm"
+        ]
+      },
+      "put": {
+        "parameters": [
+          {
+            "description": "The index route, for example `team/catalog`",
+            "example": "team/catalog",
+            "in": "path",
+            "name": "route",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Package name with an optional encoded scope",
+            "example": "@team%2fwidgets",
+            "in": "path",
+            "name": "package",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Distribution tag",
+            "example": "beta",
+            "in": "path",
+            "name": "tag",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Assign a distribution tag"
+          },
+          "401": {
+            "description": "Supply a registry access token"
+          }
+        },
+        "security": [
+          {
+            "writeToken": []
+          },
+          {
+            "bearerGrant": []
+          }
+        ],
+        "summary": "Assign a distribution tag",
+        "tags": [
+          "npm"
+        ]
+      }
+    },
+    "/{route}/-/ping": {
+      "get": {
+        "parameters": [
+          {
+            "description": "The index route, for example `team/catalog`",
+            "example": "team/catalog",
+            "in": "path",
+            "name": "route",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Check registry availability"
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "Check registry availability",
+        "tags": [
+          "npm"
+        ]
+      }
+    },
+    "/{route}/-/user/org.couchdb.user:{user}": {
+      "put": {
+        "parameters": [
+          {
+            "description": "The index route, for example `team/catalog`",
+            "example": "team/catalog",
+            "in": "path",
+            "name": "route",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Configured token name",
+            "example": "release",
+            "in": "path",
+            "name": "user",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Log in with a configured token name and secret"
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "Log in with a configured token name and secret",
+        "tags": [
+          "npm"
+        ]
+      }
+    },
+    "/{route}/-/v1/search": {
+      "get": {
+        "parameters": [
+          {
+            "description": "The index route, for example `team/catalog`",
+            "example": "team/catalog",
+            "in": "path",
+            "name": "route",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Search terms",
+            "example": "widgets",
+            "in": "query",
+            "name": "text",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Maximum results",
+            "example": 20,
+            "in": "query",
+            "name": "size",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Number of matches to skip",
+            "example": 0,
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Search hosted and cached package metadata"
+          },
+          "401": {
+            "description": "Supply a registry access token"
+          }
+        },
+        "security": [
+          {
+            "indexAccessToken": []
+          },
+          {
+            "bearerGrant": []
+          }
+        ],
+        "summary": "Search hosted and cached package metadata",
+        "tags": [
+          "npm"
+        ]
+      }
+    },
+    "/{route}/-/whoami": {
+      "get": {
+        "parameters": [
+          {
+            "description": "The index route, for example `team/catalog`",
+            "example": "team/catalog",
+            "in": "path",
+            "name": "route",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Identify the configured access token"
+          },
+          "401": {
+            "description": "Supply a registry access token"
+          }
+        },
+        "security": [
+          {
+            "indexAccessToken": []
+          },
+          {
+            "bearerGrant": []
+          }
+        ],
+        "summary": "Identify the configured access token",
+        "tags": [
+          "npm"
+        ]
+      }
+    },
     "/{route}/files/{sha256}/{filename}": {
       "get": {
         "description": "Serves the blob if cached; otherwise fetches it from its upstream cache, verifies the sha256, caches it, and serves it. The `{filename}` segment is display context and must be percent-encoded as one path segment. Responses are immutable (`Cache-Control: max-age=31536000`) and carry the quoted sha256 as their `ETag`. A cached blob honors a single byte range, so an interrupted download can resume; a range this server cannot read is ignored and the whole artifact served, as is a range whose `If-Range` no longer names the artifact. A cached blob also carries the date the store wrote it as its `Last-Modified`, which an older client revalidates on when it kept no entity tag.",
@@ -8657,6 +9063,378 @@
         "summary": "Project detail",
         "tags": [
           "simple"
+        ]
+      }
+    },
+    "/{route}/{package}": {
+      "get": {
+        "parameters": [
+          {
+            "description": "The index route, for example `team/catalog`",
+            "example": "team/catalog",
+            "in": "path",
+            "name": "route",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Package name with an optional encoded scope",
+            "example": "@team%2fwidgets",
+            "in": "path",
+            "name": "package",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Get npm package metadata"
+          },
+          "401": {
+            "description": "Supply a registry access token"
+          }
+        },
+        "security": [
+          {
+            "indexAccessToken": []
+          },
+          {
+            "bearerGrant": []
+          }
+        ],
+        "summary": "Get npm package metadata",
+        "tags": [
+          "npm"
+        ]
+      },
+      "put": {
+        "parameters": [
+          {
+            "description": "The index route, for example `team/catalog`",
+            "example": "team/catalog",
+            "in": "path",
+            "name": "route",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Package name with an optional encoded scope",
+            "example": "@team%2fwidgets",
+            "in": "path",
+            "name": "package",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Publish a version or update deprecation warnings"
+          },
+          "201": {
+            "description": "Published a new version"
+          },
+          "401": {
+            "description": "Supply a registry access token"
+          },
+          "409": {
+            "description": "Version already published or stale revision"
+          }
+        },
+        "security": [
+          {
+            "writeToken": []
+          },
+          {
+            "bearerGrant": []
+          }
+        ],
+        "summary": "Publish a version or update deprecation warnings",
+        "tags": [
+          "npm"
+        ]
+      }
+    },
+    "/{route}/{package}/-/{file}": {
+      "get": {
+        "parameters": [
+          {
+            "description": "The index route, for example `team/catalog`",
+            "example": "team/catalog",
+            "in": "path",
+            "name": "route",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Package name with an optional encoded scope",
+            "example": "@team%2fwidgets",
+            "in": "path",
+            "name": "package",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Tarball filename",
+            "example": "widgets-1.0.0.tgz",
+            "in": "path",
+            "name": "file",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Download a package tarball"
+          },
+          "401": {
+            "description": "Supply a registry access token"
+          }
+        },
+        "security": [
+          {
+            "indexAccessToken": []
+          },
+          {
+            "bearerGrant": []
+          }
+        ],
+        "summary": "Download a package tarball",
+        "tags": [
+          "npm"
+        ]
+      },
+      "head": {
+        "parameters": [
+          {
+            "description": "The index route, for example `team/catalog`",
+            "example": "team/catalog",
+            "in": "path",
+            "name": "route",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Package name with an optional encoded scope",
+            "example": "@team%2fwidgets",
+            "in": "path",
+            "name": "package",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Tarball filename",
+            "example": "widgets-1.0.0.tgz",
+            "in": "path",
+            "name": "file",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Check a package tarball"
+          },
+          "401": {
+            "description": "Supply a registry access token"
+          }
+        },
+        "security": [
+          {
+            "indexAccessToken": []
+          },
+          {
+            "bearerGrant": []
+          }
+        ],
+        "summary": "Check a package tarball",
+        "tags": [
+          "npm"
+        ]
+      }
+    },
+    "/{route}/{package}/-rev/{revision}": {
+      "delete": {
+        "parameters": [
+          {
+            "description": "The index route, for example `team/catalog`",
+            "example": "team/catalog",
+            "in": "path",
+            "name": "route",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Package name with an optional encoded scope",
+            "example": "@team%2fwidgets",
+            "in": "path",
+            "name": "package",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Current package revision",
+            "example": "d75dca06-2176-4b23-9230-83446f162318",
+            "in": "path",
+            "name": "revision",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Unpublish a package with a delete grant"
+          },
+          "401": {
+            "description": "Supply a registry access token"
+          }
+        },
+        "security": [
+          {
+            "writeToken": []
+          },
+          {
+            "bearerGrant": []
+          }
+        ],
+        "summary": "Unpublish a package with a delete grant",
+        "tags": [
+          "npm"
+        ]
+      },
+      "put": {
+        "parameters": [
+          {
+            "description": "The index route, for example `team/catalog`",
+            "example": "team/catalog",
+            "in": "path",
+            "name": "route",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Package name with an optional encoded scope",
+            "example": "@team%2fwidgets",
+            "in": "path",
+            "name": "package",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Current package revision",
+            "example": "d75dca06-2176-4b23-9230-83446f162318",
+            "in": "path",
+            "name": "revision",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Unpublish one version with a delete grant"
+          },
+          "401": {
+            "description": "Supply a registry access token"
+          }
+        },
+        "security": [
+          {
+            "writeToken": []
+          },
+          {
+            "bearerGrant": []
+          }
+        ],
+        "summary": "Unpublish one version with a delete grant",
+        "tags": [
+          "npm"
+        ]
+      }
+    },
+    "/{route}/{package}/{selector}": {
+      "get": {
+        "parameters": [
+          {
+            "description": "The index route, for example `team/catalog`",
+            "example": "team/catalog",
+            "in": "path",
+            "name": "route",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Package name with an optional encoded scope",
+            "example": "@team%2fwidgets",
+            "in": "path",
+            "name": "package",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Version or distribution tag",
+            "example": "latest",
+            "in": "path",
+            "name": "selector",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Get a version by number or tag"
+          },
+          "401": {
+            "description": "Supply a registry access token"
+          }
+        },
+        "security": [
+          {
+            "indexAccessToken": []
+          },
+          {
+            "bearerGrant": []
+          }
+        ],
+        "summary": "Get a version by number or tag",
+        "tags": [
+          "npm"
         ]
       }
     },

@@ -75,6 +75,15 @@ pub async fn dispatch_get(
                 Err(reason) => return reason.response(),
             };
             let rest = rest.to_owned();
+            let uri = if trusted_proxy
+                && let Some(base) = peryx_driver::discovery::BaseUrl::from_request(&parts.headers, &uri, true)
+            {
+                base.join(uri.path_and_query().map_or("/", axum::http::uri::PathAndQuery::as_str))
+                    .parse()
+                    .unwrap_or(uri)
+            } else {
+                uri
+            };
             serving
                 .get(state.serving.clone(), position, rest, uri, parts.headers, parts.method)
                 .await

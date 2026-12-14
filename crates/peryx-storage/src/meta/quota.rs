@@ -373,8 +373,18 @@ impl MetaStore {
     /// # Errors
     /// Returns a decode or store error without partially changing counters.
     pub fn release_quota_reservation(&self, id: Uuid) -> Result<bool, QuotaError> {
+        self.release_reservation(id, ReleaseScope::Any)
+    }
+
+    /// # Errors
+    /// Returns a store error if the pending reservation cannot be released.
+    pub fn release_pending_quota_reservation(&self, id: Uuid) -> Result<bool, QuotaError> {
+        self.release_reservation(id, ReleaseScope::Pending)
+    }
+
+    fn release_reservation(&self, id: Uuid, scope: ReleaseScope) -> Result<bool, QuotaError> {
         let txn = self.db.begin_write().map_err(MetaError::from)?;
-        let released = release(&txn, id, ReleaseScope::Any)?;
+        let released = release(&txn, id, scope)?;
         txn.commit().map_err(MetaError::from)?;
         Ok(released)
     }
@@ -394,13 +404,29 @@ impl MetaStore {
     where
         E: From<MetaError> + From<QuotaError>,
     {
+        self.commit_driver_txn_release_allocations([allocation], release_allocation, body)
+    }
+
+    /// # Errors
+    /// Rolls back the driver changes and all quota releases if any operation fails.
+    pub fn commit_driver_txn_release_allocations<'a, T, E>(
+        &self,
+        allocations: impl IntoIterator<Item = QuotaAllocation<'a>>,
+        release_allocation: impl FnOnce(&T) -> bool,
+        body: impl FnOnce(&mut super::DriverTxn) -> Result<(T, Vec<Vec<u8>>), E>,
+    ) -> Result<T, E>
+    where
+        E: From<MetaError> + From<QuotaError>,
+    {
         self.commit_driver_txn_at(
             None,
             None,
             true,
             move |txn, value| {
                 if release_allocation(value) {
-                    release_committed_allocation(txn, &allocation)?;
+                    for allocation in allocations {
+                        release_committed_allocation(txn, &allocation)?;
+                    }
                 }
                 Ok(())
             },

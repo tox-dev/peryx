@@ -451,6 +451,20 @@ impl Policy {
         result
     }
 
+    /// A bounded download can stop before the final size is known.
+    pub fn record_size_limit_exceeded(&self, action: PolicyAction, resource: &str, limit: u64) {
+        let denial = PolicyDenial::new(
+            action,
+            resource,
+            None,
+            None,
+            "max-artifact-size",
+            "size",
+            format!("artifact exceeds limit {limit}"),
+        );
+        self.record(action, resource, None, None, None, &Err(denial));
+    }
+
     fn evaluate_facts(&self, action: PolicyAction, facts: &ArtifactFacts) -> Result<(), PolicyDenial> {
         self.evaluate_resource(action, &facts.resource)?;
         self.check_artifact_size(action, facts)?;

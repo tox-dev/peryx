@@ -7,6 +7,7 @@ config:
 flowchart TD
   peryx --> peryx_core
   peryx --> peryx_driver
+  peryx --> peryx_ecosystem_npm
   peryx --> peryx_ecosystem_oci
   peryx --> peryx_ecosystem_pypi
   peryx --> peryx_events
@@ -36,6 +37,19 @@ flowchart TD
   peryx_driver --> peryx_storage
   peryx_driver --> peryx_upstream
   peryx_driver["peryx-driver"]
+  peryx_ecosystem_npm --> peryx_bench
+  peryx_ecosystem_npm --> peryx_bench_core
+  peryx_ecosystem_npm --> peryx_core
+  peryx_ecosystem_npm --> peryx_driver
+  peryx_ecosystem_npm --> peryx_ha
+  peryx_ecosystem_npm --> peryx_identity
+  peryx_ecosystem_npm --> peryx_index
+  peryx_ecosystem_npm --> peryx_plugin_registry
+  peryx_ecosystem_npm --> peryx_policy
+  peryx_ecosystem_npm --> peryx_search
+  peryx_ecosystem_npm --> peryx_storage
+  peryx_ecosystem_npm --> peryx_upstream
+  peryx_ecosystem_npm["peryx-ecosystem-npm"]
   peryx_ecosystem_oci --> peryx_archive
   peryx_ecosystem_oci --> peryx_bench
   peryx_ecosystem_oci --> peryx_bench_core
@@ -99,6 +113,8 @@ flowchart TD
   peryx_index --> peryx_policy
   peryx_index --> peryx_upstream
   peryx_index["peryx-index"]
+  peryx_npm_system_tests --> peryx
+  peryx_npm_system_tests["peryx-npm-system-tests"]
   peryx_oci_system_tests --> peryx
   peryx_oci_system_tests["peryx-oci-system-tests"]
   peryx_plugin_registry --> peryx_core
@@ -132,5 +148,5 @@ flowchart TD
   peryx_web --> peryx_search
   peryx_web["peryx-web"]
   class peryx accent
-  class peryx_ecosystem_oci,peryx_ecosystem_pypi good
-  class peryx_oci_system_tests,peryx_pypi_system_tests warn
+  class peryx_ecosystem_npm,peryx_ecosystem_oci,peryx_ecosystem_pypi good
+  class peryx_npm_system_tests,peryx_oci_system_tests,peryx_pypi_system_tests warn

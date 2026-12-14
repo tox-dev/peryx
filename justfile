@@ -48,6 +48,7 @@ _codspeed-target-contract:
     jq -e '
       def benches($package):
         [.packages[] | select(.name == $package) | .targets[] | select(.kind == ["bench"])];
+      (benches("peryx-ecosystem-npm") | map(.name)) == ["registry"] and
       (benches("peryx-ecosystem-oci") | length) == 4 and
       (benches("peryx-ecosystem-pypi") | map(select(."required-features" | length == 0)) | length) == 7 and
       (benches("peryx-ecosystem-pypi") | map(select(.name == "serve" or .name == "transform")) | length) == 2
@@ -196,6 +197,7 @@ _frontend-test-contract:
     for directory in \
       crates/peryx-web/tests/frontend \
       crates/peryx-ecosystem-pypi/tests/frontend \
+      crates/peryx-ecosystem-npm/tests/frontend \
       crates/peryx-ecosystem-oci/tests/frontend; do
       if [[ $(grep -Fc "$directory" <<<"$script") -ne 1 ]]; then
         printf 'frontend-test must run %s exactly once\n' "$directory" >&2
@@ -205,9 +207,7 @@ _frontend-test-contract:
     grep -Fq './node_modules/.bin/playwright test --config playwright.config.mjs) || failed+=("$suite")' <<<"$script"
     grep -Fq 'if (( ${#failed[@]} > 0 )); then' <<<"$script"
     grep -Fq 'exit 1' <<<"$script"
-    # A suite that cannot run has to fail the gate. Installing it is the first answer and saying so is
-    # the second; quietly running two suites out of three would report a green frontend that never
-    # exercised the third.
+    # A missing runner must fail the gate even after npm ci.
     grep -Fq 'npm --prefix "$suite" ci' <<<"$script"
     grep -Fq 'still has no Playwright runner after npm ci' <<<"$script"
     # Whatever `playwright` resolves to on PATH is a different tool that rejects `test`, so reaching it
@@ -449,6 +449,7 @@ _browser-contract: _mise-trusted
     for directory in \
       crates/peryx-web/tests/frontend \
       crates/peryx-ecosystem-pypi/tests/frontend \
+      crates/peryx-ecosystem-npm/tests/frontend \
       crates/peryx-ecosystem-oci/tests/frontend; do
       jq -se --arg version "$playwright" '
         .[0].devDependencies["@playwright/test"] == $version and
@@ -622,6 +623,7 @@ features: _project-temp
     just _zero-feature-binary
     cargo hack --workspace --exclude peryx --each-feature check --all-targets
     cargo hack --package peryx --each-feature --features composition-pypi check --all-targets
+    cargo check --package peryx --no-default-features --features composition-npm --all-targets
     cargo check --package peryx --no-default-features --features composition-oci --all-targets
 
 # Check that the binary rejects an empty composition.
@@ -814,19 +816,18 @@ frontend-deps: _project-temp _mise-trusted
     npm --prefix crates/peryx-web/tests/frontend ci
     npm --prefix crates/peryx-ecosystem-pypi/tests/frontend ci
     npm --prefix crates/peryx-ecosystem-oci/tests/frontend ci
+    npm --prefix crates/peryx-ecosystem-npm/tests/frontend ci
 
 # Run the shared and owner browser suites, installing and building whatever they are missing.
 frontend-test: _project-temp _mise-trusted
     #!/usr/bin/env bash
     set -euo pipefail
-    # Every suite runs even after an earlier one fails, so a single CI round reports all three;
-    # the recipe then exits non-zero if any of them failed. Collecting the statuses is what
-    # buys that: left uncollected, `set -e` ends the run at the first broken suite, and the two
-    # larger suites are the ones most likely to break.
+    # Collect every failure so one broken suite cannot hide failures in the others.
     suites=(
       crates/peryx-web/tests/frontend
       crates/peryx-ecosystem-pypi/tests/frontend
       crates/peryx-ecosystem-oci/tests/frontend
+      crates/peryx-ecosystem-npm/tests/frontend
     )
     if ! shell_root=$(MISE_ENV=browser mise where http:playwright-headless-shell 2>/dev/null); then
       MISE_ENV=browser mise install --locked http:playwright-headless-shell
@@ -894,6 +895,7 @@ browser-update:
     for directory in \
       crates/peryx-web/tests/frontend \
       crates/peryx-ecosystem-pypi/tests/frontend \
+      crates/peryx-ecosystem-npm/tests/frontend \
       crates/peryx-ecosystem-oci/tests/frontend; do
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm --prefix "$directory" install --save-dev --save-exact \
         @playwright/test@latest
@@ -909,6 +911,7 @@ browser-lock: _mise-trusted
     for directory in \
       crates/peryx-web/tests/frontend \
       crates/peryx-ecosystem-pypi/tests/frontend \
+      crates/peryx-ecosystem-npm/tests/frontend \
       crates/peryx-ecosystem-oci/tests/frontend; do
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm --prefix "$directory" ci
     done
@@ -923,6 +926,7 @@ browser-lock: _mise-trusted
       "crates/peryx-web/tests/frontend",
       "crates/peryx-ecosystem-pypi/tests/frontend",
       "crates/peryx-ecosystem-oci/tests/frontend",
+      "crates/peryx-ecosystem-npm/tests/frontend",
     ];
     const readJson = async (file) => JSON.parse(await readFile(file, "utf8"));
     const playwrightPackages = await Promise.all(
@@ -1048,8 +1052,8 @@ crate-dependency-diagram output="site/diagrams/crate-dependencies.mmd": _project
           | "  \($source | gsub("-"; "_")) --> \(.name | gsub("-"; "_"))")
     ' | LC_ALL=C sort -u
     printf '  class peryx accent\n'
-    printf '  class peryx_ecosystem_oci,peryx_ecosystem_pypi good\n'
-    printf '  class peryx_oci_system_tests,peryx_pypi_system_tests warn\n'
+    printf '  class peryx_ecosystem_npm,peryx_ecosystem_oci,peryx_ecosystem_pypi good\n'
+    printf '  class peryx_npm_system_tests,peryx_oci_system_tests,peryx_pypi_system_tests warn\n'
     } > "{{ output }}"
 
 # Pre-render every Mermaid diagram for light and dark themes.
@@ -1434,6 +1438,9 @@ coverage-clean:
 # Remove transient project-owned artifacts.
 clean: coverage-clean
     rm -rf .tox/bench/scratch .tox/conformance.test .tox/docker/tmp .tox/frontend .tox/site .tox/tmp \
+      crates/peryx-ecosystem-npm/tests/frontend/blob-report \
+      crates/peryx-ecosystem-npm/tests/frontend/playwright-report \
+      crates/peryx-ecosystem-npm/tests/frontend/test-results \
       crates/peryx-ecosystem-oci/tests/frontend/blob-report \
       crates/peryx-ecosystem-oci/tests/frontend/playwright-report \
       crates/peryx-ecosystem-oci/tests/frontend/test-results \
@@ -1447,6 +1454,7 @@ clean: coverage-clean
 clean-all:
     cargo clean
     rm -rf .tox crates/peryx-ecosystem-oci/tests/frontend/node_modules \
+      crates/peryx-ecosystem-npm/tests/frontend/node_modules \
       crates/peryx-ecosystem-pypi/tests/frontend/node_modules \
       crates/peryx-web/tests/frontend/node_modules crates/peryx-web/dist site/node_modules
 

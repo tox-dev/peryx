@@ -14,7 +14,8 @@ An inactive ecosystem installs no driver, schema, migration, route, service, job
 ## Dependency direction
 
 Composition roots and implementations depend on shared contracts. Shared crates cannot depend on ecosystem
-implementations.
+implementations. The [ecosystem boundaries](@/contributing/ecosystem-boundaries.md) explain which crate owns each
+protocol, test and benchmark.
 
 {{<diagram file="crate-dependencies" />}}
 

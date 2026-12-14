@@ -1,5 +1,5 @@
-{% component machine() %}
-{%- set profile = load_data(path="data/benchmark-machine.toml") -%}
+{% component machine(file = "benchmark-machine.toml") %}
+{%- set profile = load_data(path="data/" ~ file) -%}
 <div class="bench">
   <table class="bench-table machine-table">
     <caption>the host every table on this page was measured on</caption>

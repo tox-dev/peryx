@@ -3,9 +3,9 @@ use std::time::Duration;
 
 use anyhow::bail;
 
-use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+use sysinfo::{Pid, System};
 
-use super::{Cost, Usage, cpu_millis, tree_of};
+use super::{Cost, Usage, cpu_millis, refresh_processes, tree_of};
 
 #[test]
 fn usage_skips_absent_process() {
@@ -94,15 +94,15 @@ fn the_tree_holds_the_root_and_its_descendants_only() {
     let mut child = idle_child().spawn().expect("the child starts");
     let descendant = Pid::from_u32(child.id());
     let mut system = System::new().expect("system information");
-    system.refresh_processes_specifics(
-        ProcessesToUpdate::All,
-        true,
-        ProcessRefreshKind::nothing().with_memory(),
-    );
+    refresh_processes(&mut system);
     let root = Pid::from_u32(std::process::id());
     let tree = tree_of(&system, root);
     child.kill().expect("the child is killable");
     child.wait().expect("the child is reaped");
+    assert!(
+        tree.iter()
+            .all(|pid| system.process(*pid).unwrap().thread_kind().is_none())
+    );
     assert_eq!(
         (
             tree.contains(&root),

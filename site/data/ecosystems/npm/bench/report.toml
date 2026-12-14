@@ -1,0 +1,2306 @@
+[tables.endpoints]
+baseline = "peryx"
+label = "Warm metadata, eight concurrent requests"
+
+[[tables.endpoints.parties]]
+name = "peryx"
+url = "https://peryx.readthedocs.io/"
+version = "2026.1118.1"
+
+[[tables.endpoints.parties]]
+name = "verdaccio"
+url = "https://www.verdaccio.org/"
+version = "7.2.0"
+
+[[tables.endpoints.parties]]
+name = "direct"
+url = "#compared-registries"
+version = "in-memory fixture v1"
+
+[[tables.endpoints.rows]]
+higher_is_better = true
+name = "package metadata"
+network_bound = false
+
+[[tables.endpoints.rows.cells]]
+noisy = true
+outliers = 0
+range = "27,414 req/s..56,385 req/s"
+ratio = "≈1.00x"
+samples = [
+    56384.57164753688,
+    27414.443496940356,
+    36519.46958830214,
+    38126.759121007395,
+    45221.81140216421,
+    56206.400694980905,
+]
+spread = "±27%"
+text = "41,674 req/s"
+tint = "par"
+value = 41674.2852615858
+
+[[tables.endpoints.rows.cells]]
+noisy = false
+outliers = 1
+range = "4,247 req/s..4,741 req/s"
+ratio = "0.11x"
+samples = [
+    4480.170177651336,
+    4741.009327698802,
+    4460.516697154744,
+    4247.302338661506,
+    4451.6049598393565,
+    4382.003811466915,
+]
+spread = "±4%"
+text = "4,456 req/s"
+tint = "worst"
+value = 4456.06082849705
+
+[[tables.endpoints.rows.cells]]
+noisy = true
+outliers = 0
+range = "98,098 req/s..147,898 req/s"
+ratio = "3.02x"
+samples = [
+    129254.04132148298,
+    136266.42265892582,
+    102537.75824775276,
+    122526.46632935948,
+    98098.13227042045,
+    147898.01426210132,
+]
+spread = "±16%"
+text = "125,890 req/s"
+tint = "faster"
+value = 125890.25382542123
+
+[[tables.endpoints.rows]]
+higher_is_better = true
+name = "scoped metadata"
+network_bound = false
+
+[[tables.endpoints.rows.cells]]
+noisy = true
+outliers = 0
+range = "48,174 req/s..71,977 req/s"
+ratio = "≈1.00x"
+samples = [
+    71977.03126559877,
+    57457.66275213356,
+    48173.506325036855,
+    52587.92266819761,
+    58717.251187116024,
+    63517.12755223728,
+]
+spread = "±14%"
+text = "58,087 req/s"
+tint = "par"
+value = 58087.45696962479
+
+[[tables.endpoints.rows.cells]]
+noisy = true
+outliers = 0
+range = "5,204 req/s..6,284 req/s"
+ratio = "0.10x"
+samples = [
+    6036.775833125019,
+    6283.900030414705,
+    6182.786044138675,
+    5203.945323270541,
+    5632.417496052816,
+    5665.416768084709,
+]
+spread = "±7%"
+text = "5,851 req/s"
+tint = "worst"
+value = 5851.096300604864
+
+[[tables.endpoints.rows.cells]]
+noisy = true
+outliers = 0
+range = "92,851 req/s..178,092 req/s"
+ratio = "2.20x"
+samples = [
+    147753.98429700205,
+    151588.94777108918,
+    108381.13483285136,
+    102376.50680302126,
+    92851.26935113304,
+    178092.48699034384,
+]
+spread = "±26%"
+text = "128,068 req/s"
+tint = "faster"
+value = 128067.5595649267
+
+[tables.install]
+baseline = "peryx"
+label = "One npm ci"
+
+[[tables.install.parties]]
+name = "peryx"
+url = "https://peryx.readthedocs.io/"
+version = "2026.1118.1"
+
+[[tables.install.parties]]
+name = "verdaccio"
+url = "https://www.verdaccio.org/"
+version = "7.2.0"
+
+[[tables.install.parties]]
+name = "direct"
+url = "#compared-registries"
+version = "in-memory fixture v1"
+
+[[tables.install.rows]]
+higher_is_better = false
+name = "cold cache"
+network_bound = false
+
+[[tables.install.rows.cells]]
+noisy = true
+outliers = 1
+range = "259 ms..379 ms"
+ratio = "≈1.00x"
+samples = [
+    0.37908992,
+    0.274205109,
+    0.270153022,
+    0.273258192,
+    0.25946893,
+    0.273866329,
+]
+spread = "±16%"
+text = "274 ms"
+tint = "faster"
+value = 0.2735622605
+
+[[tables.install.rows.cells]]
+noisy = false
+outliers = 0
+range = "269 ms..286 ms"
+ratio = "≈1.01x"
+samples = [
+    0.276735699,
+    0.285819437,
+    0.268749687,
+    0.279783719,
+    0.274181168,
+    0.269851813,
+]
+spread = "±2%"
+text = "275 ms"
+tint = "faster"
+value = 0.2754584335
+
+[[tables.install.rows.cells]]
+noisy = true
+outliers = 0
+range = "241 ms..273 ms"
+ratio = "≈0.89x"
+samples = [
+    0.269369825,
+    0.245457129,
+    0.241607072,
+    0.24229661,
+    0.272616164,
+    0.240746536,
+]
+spread = "±6%"
+text = "244 ms"
+tint = "faster"
+value = 0.24387686949999998
+
+[[tables.install.rows]]
+higher_is_better = false
+name = "warm cache"
+network_bound = false
+
+[[tables.install.rows.cells]]
+noisy = false
+outliers = 1
+range = "241 ms..270 ms"
+ratio = "≈1.00x"
+samples = [
+    0.270342602,
+    0.240584716,
+    0.245350729,
+    0.249474105,
+    0.242775628,
+    0.243241587,
+]
+spread = "±4%"
+text = "244 ms"
+tint = "faster"
+value = 0.24429615799999999
+
+[[tables.install.rows.cells]]
+noisy = true
+outliers = 0
+range = "237 ms..275 ms"
+ratio = "≈1.01x"
+samples = [
+    0.248967547,
+    0.275128875,
+    0.244552012,
+    0.243752355,
+    0.274778036,
+    0.236752529,
+]
+spread = "±7%"
+text = "247 ms"
+tint = "faster"
+value = 0.2467597795
+
+[[tables.install.rows.cells]]
+noisy = true
+outliers = 0
+range = "238 ms..273 ms"
+ratio = "≈0.99x"
+samples = [
+    0.257453187,
+    0.238252594,
+    0.241374044,
+    0.243623205,
+    0.272550354,
+    0.242505669,
+]
+spread = "±5%"
+text = "243 ms"
+tint = "faster"
+value = 0.24306443700000002
+
+[tables.load]
+baseline = "peryx"
+label = "Metadata latency at 500 requests/s"
+
+[[tables.load.parties]]
+name = "peryx"
+url = "https://peryx.readthedocs.io/"
+version = "2026.1118.1"
+
+[[tables.load.parties]]
+name = "verdaccio"
+url = "https://www.verdaccio.org/"
+version = "7.2.0"
+
+[[tables.load.parties]]
+name = "direct"
+url = "#compared-registries"
+version = "in-memory fixture v1"
+
+[[tables.load.rows]]
+higher_is_better = false
+name = "response p50"
+network_bound = false
+
+[[tables.load.rows.cells]]
+noisy = true
+outliers = 0
+range = "67 µs..80 µs"
+ratio = "≈1.00x"
+samples = [
+    72.23,
+    77.18,
+    66.96,
+    75.57,
+    74.34,
+    80.39,
+]
+spread = "±6%"
+text = "75 µs"
+tint = "par"
+value = 74.955
+
+[[tables.load.rows.cells]]
+noisy = false
+outliers = 0
+range = "368 µs..400 µs"
+ratio = "5.13x"
+samples = [
+    387.519,
+    381.599,
+    387.398,
+    400.388,
+    375.72799999999995,
+    367.519,
+]
+spread = "±3%"
+text = "384 µs"
+tint = "worst"
+value = 384.49850000000004
+
+[[tables.load.rows.cells]]
+noisy = true
+outliers = 0
+range = "35 µs..40 µs"
+ratio = "0.48x"
+samples = [
+    35.92,
+    34.89,
+    35.080000000000005,
+    40.02,
+    38.4,
+    35.47,
+]
+spread = "±6%"
+text = "36 µs"
+tint = "faster"
+value = 35.695
+
+[[tables.load.rows]]
+higher_is_better = false
+name = "response p95"
+network_bound = false
+
+[[tables.load.rows.cells]]
+noisy = false
+outliers = 0
+range = "125 µs..136 µs"
+ratio = "≈1.00x"
+samples = [
+    130.669,
+    135.57,
+    129.939,
+    124.74900000000001,
+    131.16899999999998,
+    134.0,
+]
+spread = "±3%"
+text = "131 µs"
+tint = "par"
+value = 130.91899999999998
+
+[[tables.load.rows.cells]]
+noisy = true
+outliers = 0
+range = "650 µs..781 µs"
+ratio = "5.31x"
+samples = [
+    781.487,
+    701.297,
+    721.137,
+    685.907,
+    688.7479999999999,
+    649.878,
+]
+spread = "±6%"
+text = "695 µs"
+tint = "worst"
+value = 695.0225
+
+[[tables.load.rows.cells]]
+noisy = true
+outliers = 1
+range = "68 µs..107 µs"
+ratio = "0.64x"
+samples = [
+    84.439,
+    80.699,
+    68.16,
+    107.28,
+    89.02900000000001,
+    82.16,
+]
+spread = "±15%"
+text = "83 µs"
+tint = "faster"
+value = 83.2995
+
+[[tables.load.rows]]
+higher_is_better = false
+name = "response p99"
+network_bound = false
+
+[[tables.load.rows.cells]]
+noisy = true
+outliers = 0
+range = "160 µs..232 µs"
+ratio = "≈1.00x"
+samples = [
+    215.499,
+    198.449,
+    218.79899999999998,
+    159.69,
+    231.779,
+    195.32999999999998,
+]
+spread = "±12%"
+text = "207 µs"
+tint = "faster"
+value = 206.974
+
+[[tables.load.rows.cells]]
+noisy = true
+outliers = 0
+range = "1,018 µs..1,325 µs"
+ratio = "5.57x"
+samples = [
+    1129.5249999999999,
+    1176.376,
+    1325.255,
+    1090.436,
+    1018.4860000000001,
+    1250.3049999999998,
+]
+spread = "±10%"
+text = "1,153 µs"
+tint = "worst"
+value = 1152.9505
+
+[[tables.load.rows.cells]]
+noisy = true
+outliers = 0
+range = "92 µs..164 µs"
+ratio = "≈0.63x"
+samples = [
+    128.72,
+    102.80000000000001,
+    91.97,
+    164.23,
+    132.869,
+    135.84,
+]
+spread = "±20%"
+text = "131 µs"
+tint = "faster"
+value = 130.7945
+
+[[tables.load.rows]]
+higher_is_better = false
+name = "scheduled p50"
+network_bound = false
+
+[[tables.load.rows.cells]]
+noisy = true
+outliers = 0
+range = "816 µs..1,623 µs"
+ratio = "≈1.00x"
+samples = [
+    1623.125,
+    1029.682,
+    1584.089,
+    1585.9820000000002,
+    869.9,
+    815.83,
+]
+spread = "±31%"
+text = "1,307 µs"
+tint = "faster"
+value = 1306.8854999999999
+
+[[tables.load.rows.cells]]
+noisy = true
+outliers = 0
+range = "1,218 µs..1,941 µs"
+ratio = "≈1.11x"
+samples = [
+    1574.61,
+    1941.399,
+    1218.162,
+    1334.844,
+    1321.097,
+    1616.139,
+]
+spread = "±18%"
+text = "1,455 µs"
+tint = "faster"
+value = 1454.7269999999999
+
+[[tables.load.rows.cells]]
+noisy = true
+outliers = 0
+range = "629 µs..1,506 µs"
+ratio = "≈0.85x"
+samples = [
+    1384.914,
+    1506.061,
+    1358.656,
+    791.0649999999999,
+    628.625,
+    874.0039999999999,
+]
+spread = "±34%"
+text = "1,116 µs"
+tint = "faster"
+value = 1116.33
+
+[[tables.load.rows]]
+higher_is_better = false
+name = "scheduled p95"
+network_bound = false
+
+[[tables.load.rows.cells]]
+noisy = true
+outliers = 0
+range = "1,279 µs..2,077 µs"
+ratio = "≈1.00x"
+samples = [
+    2076.691,
+    1484.975,
+    2045.537,
+    2043.65,
+    1331.928,
+    1279.343,
+]
+spread = "±22%"
+text = "1,764 µs"
+tint = "faster"
+value = 1764.3125
+
+[[tables.load.rows.cells]]
+noisy = true
+outliers = 0
+range = "1,742 µs..2,499 µs"
+ratio = "≈1.15x"
+samples = [
+    2227.919,
+    2499.312,
+    1741.8,
+    1857.038,
+    1871.105,
+    2190.223,
+]
+spread = "±14%"
+text = "2,031 µs"
+tint = "faster"
+value = 2030.664
+
+[[tables.load.rows.cells]]
+noisy = true
+outliers = 0
+range = "1,086 µs..1,957 µs"
+ratio = "≈0.89x"
+samples = [
+    1845.9940000000001,
+    1957.319,
+    1811.862,
+    1263.3690000000001,
+    1085.8039999999999,
+    1327.661,
+]
+spread = "±24%"
+text = "1,570 µs"
+tint = "faster"
+value = 1569.7615
+
+[[tables.load.rows]]
+higher_is_better = false
+name = "scheduled p99"
+network_bound = false
+
+[[tables.load.rows.cells]]
+noisy = true
+outliers = 0
+range = "1,337 µs..2,150 µs"
+ratio = "≈1.00x"
+samples = [
+    2149.5110000000004,
+    1555.46,
+    2103.362,
+    2113.462,
+    1395.624,
+    1336.65,
+]
+spread = "±22%"
+text = "1,829 µs"
+tint = "faster"
+value = 1829.411
+
+[[tables.load.rows.cells]]
+noisy = true
+outliers = 0
+range = "2,161 µs..2,836 µs"
+ratio = "1.30x"
+samples = [
+    2560.3929999999996,
+    2835.987,
+    2192.881,
+    2183.83,
+    2161.366,
+    2627.887,
+]
+spread = "±12%"
+text = "2,377 µs"
+tint = "par"
+value = 2376.6369999999997
+
+[[tables.load.rows.cells]]
+noisy = true
+outliers = 0
+range = "1,143 µs..2,001 µs"
+ratio = "≈0.88x"
+samples = [
+    1904.075,
+    2000.839,
+    1851.226,
+    1316.195,
+    1142.7099999999998,
+    1378.975,
+]
+spread = "±23%"
+text = "1,615 µs"
+tint = "faster"
+value = 1615.1005
+
+[[tables.load.rows]]
+higher_is_better = false
+name = "server CPU"
+network_bound = false
+
+[[tables.load.rows.cells]]
+noisy = false
+outliers = 0
+range = "148 ms..158 ms"
+ratio = "≈1.00x"
+samples = [
+    0.156,
+    0.148,
+    0.149,
+    0.158,
+    0.156,
+    0.155,
+]
+spread = "±3%"
+text = "156 ms"
+tint = "faster"
+value = 0.1555
+
+[[tables.load.rows.cells]]
+noisy = false
+outliers = 0
+range = "481 ms..509 ms"
+ratio = "3.16x"
+samples = [
+    0.501,
+    0.482,
+    0.5,
+    0.482,
+    0.509,
+    0.481,
+]
+spread = "±2%"
+text = "491 ms"
+tint = "slow"
+value = 0.491
+
+[[tables.load.rows.cells]]
+noisy = false
+outliers = 0
+range = ""
+ratio = "n/a"
+samples = []
+spread = ""
+text = "no server"
+tint = "none"
+
+[[tables.load.rows]]
+higher_is_better = false
+name = "server peak memory"
+network_bound = false
+
+[[tables.load.rows.cells]]
+noisy = false
+outliers = 1
+range = "82 MB..83 MB"
+ratio = "≈1.00x"
+samples = [
+    82.341888,
+    81.915904,
+    82.620416,
+    82.337792,
+    82.37056,
+    83.283968,
+]
+spread = "±1%"
+text = "82 MB"
+tint = "faster"
+value = 82.356224
+
+[[tables.load.rows.cells]]
+noisy = false
+outliers = 0
+range = "191 MB..194 MB"
+ratio = "2.34x"
+samples = [
+    193.687552,
+    194.10944,
+    194.125824,
+    191.369216,
+    190.926848,
+    192.04096,
+]
+spread = "±1%"
+text = "193 MB"
+tint = "mild"
+value = 192.864256
+
+[[tables.load.rows.cells]]
+noisy = false
+outliers = 0
+range = ""
+ratio = "n/a"
+samples = []
+spread = ""
+text = "no server"
+tint = "none"
+
+[tables.parallel]
+baseline = "peryx"
+label = "Four simultaneous npm ci clients"
+
+[[tables.parallel.parties]]
+name = "peryx"
+url = "https://peryx.readthedocs.io/"
+version = "2026.1118.1"
+
+[[tables.parallel.parties]]
+name = "verdaccio"
+url = "https://www.verdaccio.org/"
+version = "7.2.0"
+
+[[tables.parallel.parties]]
+name = "direct"
+url = "#compared-registries"
+version = "in-memory fixture v1"
+
+[[tables.parallel.rows]]
+higher_is_better = false
+name = "cold cache"
+network_bound = false
+
+[[tables.parallel.rows.cells]]
+noisy = false
+outliers = 0
+range = "293 ms..304 ms"
+ratio = "≈1.00x"
+samples = [
+    0.304266872,
+    0.29640171,
+    0.300149747,
+    0.297801035,
+    0.296847869,
+    0.292522894,
+]
+spread = "±1%"
+text = "297 ms"
+tint = "faster"
+value = 0.297324452
+
+[[tables.parallel.rows.cells]]
+noisy = false
+outliers = 0
+range = "308 ms..335 ms"
+ratio = "1.08x"
+samples = [
+    0.31926963,
+    0.334625316,
+    0.320263246,
+    0.30779245,
+    0.328413318,
+    0.321633771,
+]
+spread = "±3%"
+text = "321 ms"
+tint = "faster"
+value = 0.3209485085
+
+[[tables.parallel.rows.cells]]
+noisy = false
+outliers = 1
+range = "266 ms..286 ms"
+ratio = "0.93x"
+samples = [
+    0.265697888,
+    0.285988707,
+    0.272136226,
+    0.275778132,
+    0.275601713,
+    0.275854073,
+]
+spread = "±2%"
+text = "276 ms"
+tint = "faster"
+value = 0.2756899225
+
+[[tables.parallel.rows]]
+higher_is_better = false
+name = "warm cache"
+network_bound = false
+
+[[tables.parallel.rows.cells]]
+noisy = false
+outliers = 0
+range = "271 ms..282 ms"
+ratio = "≈1.00x"
+samples = [
+    0.27938584,
+    0.281875731,
+    0.274996945,
+    0.271378188,
+    0.278215454,
+    0.274088229,
+]
+spread = "±1%"
+text = "277 ms"
+tint = "faster"
+value = 0.2766061995
+
+[[tables.parallel.rows.cells]]
+noisy = false
+outliers = 0
+range = "267 ms..286 ms"
+ratio = "≈0.99x"
+samples = [
+    0.285864277,
+    0.275729563,
+    0.266606065,
+    0.274452238,
+    0.272226945,
+    0.277160828,
+]
+spread = "±2%"
+text = "275 ms"
+tint = "faster"
+value = 0.2750909005
+
+[[tables.parallel.rows.cells]]
+noisy = false
+outliers = 0
+range = "273 ms..282 ms"
+ratio = "≈1.01x"
+samples = [
+    0.273172242,
+    0.282424689,
+    0.280459376,
+    0.282334829,
+    0.274487457,
+    0.280494496,
+]
+spread = "±1%"
+text = "280 ms"
+tint = "faster"
+value = 0.280476936
+
+[tables.throughput]
+baseline = "peryx"
+label = "Tarball throughput"
+
+[[tables.throughput.parties]]
+name = "peryx"
+url = "https://peryx.readthedocs.io/"
+version = "2026.1118.1"
+
+[[tables.throughput.parties]]
+name = "verdaccio"
+url = "https://www.verdaccio.org/"
+version = "7.2.0"
+
+[[tables.throughput.parties]]
+name = "direct"
+url = "#compared-registries"
+version = "in-memory fixture v1"
+
+[[tables.throughput.rows]]
+higher_is_better = true
+name = "cold, one download"
+network_bound = false
+
+[[tables.throughput.rows.cells]]
+noisy = false
+outliers = 1
+range = "160 MB/s..184 MB/s"
+ratio = "≈1.00x"
+samples = [
+    177.01162802029438,
+    180.16418005354961,
+    183.76024441991305,
+    160.01006526411413,
+    180.52937579805706,
+    181.4787506625422,
+]
+spread = "±5%"
+text = "180 MB/s"
+tint = "worst"
+value = 180.34677792580334
+
+[[tables.throughput.rows.cells]]
+noisy = true
+outliers = 0
+range = "206 MB/s..238 MB/s"
+ratio = "1.30x"
+samples = [
+    225.12302915625534,
+    236.5116718215152,
+    238.09316089188857,
+    234.6414836847264,
+    206.46656596778817,
+    233.8959022848177,
+]
+spread = "±5%"
+text = "234 MB/s"
+tint = "worst"
+value = 234.26869298477206
+
+[[tables.throughput.rows.cells]]
+noisy = true
+outliers = 0
+range = "3,143 MB/s..6,225 MB/s"
+ratio = "27.79x"
+samples = [
+    3143.095729594859,
+    4886.237731295703,
+    5137.228071122524,
+    6225.263020174124,
+    4143.814855554693,
+    6037.995164051218,
+]
+spread = "±24%"
+text = "5,012 MB/s"
+tint = "faster"
+value = 5011.732901209114
+
+[[tables.throughput.rows]]
+higher_is_better = true
+name = "warm, one stream"
+network_bound = false
+
+[[tables.throughput.rows.cells]]
+noisy = true
+outliers = 0
+range = "4,984 MB/s..7,676 MB/s"
+ratio = "≈1.00x"
+samples = [
+    4984.234538841608,
+    5845.912668070176,
+    6069.76914386381,
+    7675.986819212861,
+    5578.970409574616,
+    5136.263635691633,
+]
+spread = "±16%"
+text = "5,712 MB/s"
+tint = "faster"
+value = 5712.441538822395
+
+[[tables.throughput.rows.cells]]
+noisy = false
+outliers = 0
+range = "1,657 MB/s..1,733 MB/s"
+ratio = "0.30x"
+samples = [
+    1702.1977236924774,
+    1657.0811565451093,
+    1714.159049914283,
+    1674.5945614705327,
+    1709.9669524009619,
+    1733.1953646286515,
+]
+spread = "±2%"
+text = "1,706 MB/s"
+tint = "veryslow"
+value = 1706.0823380467195
+
+[[tables.throughput.rows.cells]]
+noisy = true
+outliers = 0
+range = "7,161 MB/s..9,048 MB/s"
+ratio = "≈1.43x"
+samples = [
+    9048.429735858594,
+    7967.653184769568,
+    8374.95838049314,
+    8396.559303651129,
+    7304.380908519782,
+    7161.438866692993,
+]
+spread = "±9%"
+text = "8,171 MB/s"
+tint = "faster"
+value = 8171.305782631354
+
+[[tables.throughput.rows]]
+higher_is_better = true
+name = "warm, eight streams"
+network_bound = false
+
+[[tables.throughput.rows.cells]]
+noisy = true
+outliers = 0
+range = "8,697 MB/s..10,966 MB/s"
+ratio = "≈1.00x"
+samples = [
+    8697.449662862706,
+    9934.410708476602,
+    9059.490008036411,
+    9939.57139187657,
+    10965.84585311781,
+    10715.82969417282,
+]
+spread = "±9%"
+text = "9,937 MB/s"
+tint = "faster"
+value = 9936.991050176586
+
+[[tables.throughput.rows.cells]]
+noisy = true
+outliers = 0
+range = "2,864 MB/s..3,356 MB/s"
+ratio = "0.30x"
+samples = [
+    2864.0713222764407,
+    2946.2663593592483,
+    2992.8882276910635,
+    3316.0695709285196,
+    3356.1469617855028,
+    2972.398190957397,
+]
+spread = "±7%"
+text = "2,983 MB/s"
+tint = "veryslow"
+value = 2982.64320932423
+
+[[tables.throughput.rows.cells]]
+noisy = true
+outliers = 0
+range = "10,580 MB/s..16,374 MB/s"
+ratio = "≈1.44x"
+samples = [
+    14726.55805084884,
+    10579.68422946361,
+    13023.125327486398,
+    16374.160245380413,
+    13898.37148352409,
+    14630.871322384333,
+]
+spread = "±14%"
+text = "14,265 MB/s"
+tint = "faster"
+value = 14264.621402954212
+
+[tables.hosted_endpoints]
+baseline = "peryx"
+label = "Warm metadata, eight concurrent requests"
+
+[[tables.hosted_endpoints.parties]]
+name = "peryx"
+url = "https://peryx.readthedocs.io/"
+version = ""
+
+[[tables.hosted_endpoints.parties]]
+name = "verdaccio"
+url = "https://www.verdaccio.org/"
+version = ""
+
+[[tables.hosted_endpoints.parties]]
+name = "nexus"
+url = "https://help.sonatype.com/en/npm-registry.html"
+version = ""
+
+[[tables.hosted_endpoints.parties]]
+name = "gitlab"
+url = "https://docs.gitlab.com/user/packages/npm_registry/"
+version = ""
+
+[[tables.hosted_endpoints.parties]]
+name = "gitea"
+url = "https://docs.gitea.com/usage/packages/npm/"
+version = ""
+
+[[tables.hosted_endpoints.rows]]
+higher_is_better = true
+name = "package metadata"
+network_bound = false
+
+[[tables.hosted_endpoints.rows.cells]]
+noisy = true
+outliers = 0
+range = "63,889 req/s..82,030 req/s"
+ratio = "≈1.00x"
+samples = [
+    63888.6762815717,
+    82030.23519627005,
+    65033.55699023918,
+    75564.46846857195,
+    67783.7932881708,
+]
+spread = "±11%"
+text = "67,784 req/s"
+tint = "faster"
+value = 67783.7932881708
+
+[[tables.hosted_endpoints.rows.cells]]
+noisy = true
+outliers = 0
+range = "4,322 req/s..5,910 req/s"
+ratio = "0.08x"
+samples = [
+    4321.671388085455,
+    5508.846778235798,
+    5754.856233994343,
+    5762.439689729963,
+    5910.347790219369,
+]
+spread = "±12%"
+text = "5,755 req/s"
+tint = "mild"
+value = 5754.856233994343
+
+[[tables.hosted_endpoints.rows.cells]]
+noisy = true
+outliers = 0
+range = "8,116 req/s..14,937 req/s"
+ratio = "0.17x"
+samples = [
+    8116.147459263981,
+    10626.24296492241,
+    14936.936106389461,
+    11506.896042524148,
+    14804.394056669413,
+]
+spread = "±24%"
+text = "11,507 req/s"
+tint = "par"
+value = 11506.896042524148
+
+[[tables.hosted_endpoints.rows.cells]]
+noisy = false
+outliers = 0
+range = "175 req/s..183 req/s"
+ratio = "<0.01x"
+samples = [
+    175.46543174339118,
+    182.77756400408367,
+    182.90224207677272,
+    183.49213186169783,
+    177.81533063696952,
+]
+spread = "±2%"
+text = "183 req/s"
+tint = "worst"
+value = 182.77756400408367
+
+[[tables.hosted_endpoints.rows.cells]]
+noisy = false
+outliers = 0
+range = "1,674 req/s..1,847 req/s"
+ratio = "0.03x"
+samples = [
+    1805.3922781346616,
+    1828.0681737296031,
+    1846.921167453793,
+    1673.851445235643,
+    1689.424975269817,
+]
+spread = "±5%"
+text = "1,805 req/s"
+tint = "slow"
+value = 1805.3922781346616
+
+[[tables.hosted_endpoints.rows]]
+higher_is_better = true
+name = "scoped metadata"
+network_bound = false
+
+[[tables.hosted_endpoints.rows.cells]]
+noisy = true
+outliers = 0
+range = "63,627 req/s..98,618 req/s"
+ratio = "≈1.00x"
+samples = [
+    63626.964776812194,
+    98617.55932980296,
+    78821.11980376694,
+    70672.4718919678,
+    77227.56739958718,
+]
+spread = "±17%"
+text = "77,228 req/s"
+tint = "faster"
+value = 77227.56739958718
+
+[[tables.hosted_endpoints.rows.cells]]
+noisy = false
+outliers = 0
+range = "5,522 req/s..6,249 req/s"
+ratio = "0.07x"
+samples = [
+    5521.71550733547,
+    5627.166691296775,
+    6248.943342736639,
+    5699.526773421577,
+    5783.657245804258,
+]
+spread = "±5%"
+text = "5,700 req/s"
+tint = "mild"
+value = 5699.526773421577
+
+[[tables.hosted_endpoints.rows.cells]]
+noisy = true
+outliers = 0
+range = "9,323 req/s..12,855 req/s"
+ratio = "0.16x"
+samples = [
+    9322.972192249643,
+    11301.222281435605,
+    12854.89075373932,
+    12537.490544538068,
+    12429.058507394117,
+]
+spread = "±12%"
+text = "12,429 req/s"
+tint = "par"
+value = 12429.058507394117
+
+[[tables.hosted_endpoints.rows.cells]]
+noisy = false
+outliers = 0
+range = "169 req/s..185 req/s"
+ratio = "<0.01x"
+samples = [
+    184.51813088826904,
+    182.53689665432225,
+    181.79149327347835,
+    168.76003827003115,
+    182.88790922688116,
+]
+spread = "±4%"
+text = "183 req/s"
+tint = "worst"
+value = 182.53689665432225
+
+[[tables.hosted_endpoints.rows.cells]]
+noisy = false
+outliers = 0
+range = "1,670 req/s..1,820 req/s"
+ratio = "0.02x"
+samples = [
+    1819.9534800235008,
+    1791.890805328051,
+    1669.7873684583046,
+    1733.2674751779373,
+    1808.3305462740177,
+]
+spread = "±4%"
+text = "1,792 req/s"
+tint = "slow"
+value = 1791.890805328051
+
+[tables.hosted_install]
+baseline = "peryx"
+label = "One npm ci"
+
+[[tables.hosted_install.parties]]
+name = "peryx"
+url = "https://peryx.readthedocs.io/"
+version = ""
+
+[[tables.hosted_install.parties]]
+name = "verdaccio"
+url = "https://www.verdaccio.org/"
+version = ""
+
+[[tables.hosted_install.parties]]
+name = "nexus"
+url = "https://help.sonatype.com/en/npm-registry.html"
+version = ""
+
+[[tables.hosted_install.parties]]
+name = "gitlab"
+url = "https://docs.gitlab.com/user/packages/npm_registry/"
+version = ""
+
+[[tables.hosted_install.parties]]
+name = "gitea"
+url = "https://docs.gitea.com/usage/packages/npm/"
+version = ""
+
+[[tables.hosted_install.rows]]
+higher_is_better = false
+name = "hosted"
+network_bound = false
+
+[[tables.hosted_install.rows.cells]]
+noisy = false
+outliers = 0
+range = "237 ms..247 ms"
+ratio = "≈1.00x"
+samples = [
+    0.239428595,
+    0.242976186,
+    0.244558181,
+    0.237393011,
+    0.246700765,
+]
+spread = "±2%"
+text = "243 ms"
+tint = "faster"
+value = 0.242976186
+
+[[tables.hosted_install.rows.cells]]
+noisy = false
+outliers = 0
+range = "238 ms..253 ms"
+ratio = "≈1.01x"
+samples = [
+    0.242032838,
+    0.252673889,
+    0.246502765,
+    0.250053665,
+    0.237893959,
+]
+spread = "±2%"
+text = "247 ms"
+tint = "faster"
+value = 0.246502765
+
+[[tables.hosted_install.rows.cells]]
+noisy = false
+outliers = 0
+range = "238 ms..254 ms"
+ratio = "≈0.98x"
+samples = [
+    0.238345168,
+    0.254028234,
+    0.243705504,
+    0.2375703,
+    0.23784415,
+]
+spread = "±3%"
+text = "238 ms"
+tint = "faster"
+value = 0.238345168
+
+[[tables.hosted_install.rows.cells]]
+noisy = false
+outliers = 0
+range = "269 ms..282 ms"
+ratio = "1.12x"
+samples = [
+    0.282454186,
+    0.270908328,
+    0.269237523,
+    0.279565204,
+    0.271303546,
+]
+spread = "±2%"
+text = "271 ms"
+tint = "faster"
+value = 0.271303546
+
+[[tables.hosted_install.rows.cells]]
+noisy = false
+outliers = 0
+range = "266 ms..275 ms"
+ratio = "1.11x"
+samples = [
+    0.274879597,
+    0.267068249,
+    0.265505783,
+    0.270791468,
+    0.268571564,
+]
+spread = "±1%"
+text = "269 ms"
+tint = "faster"
+value = 0.268571564
+
+[tables.hosted_load]
+baseline = "peryx"
+label = "Metadata latency at 500 requests/s"
+
+[[tables.hosted_load.parties]]
+name = "peryx"
+url = "https://peryx.readthedocs.io/"
+version = ""
+
+[[tables.hosted_load.parties]]
+name = "verdaccio"
+url = "https://www.verdaccio.org/"
+version = ""
+
+[[tables.hosted_load.parties]]
+name = "nexus"
+url = "https://help.sonatype.com/en/npm-registry.html"
+version = ""
+
+[[tables.hosted_load.parties]]
+name = "gitlab"
+url = "https://docs.gitlab.com/user/packages/npm_registry/"
+version = ""
+
+[[tables.hosted_load.parties]]
+name = "gitea"
+url = "https://docs.gitea.com/usage/packages/npm/"
+version = ""
+
+[[tables.hosted_load.rows]]
+higher_is_better = false
+name = "response p50"
+network_bound = false
+
+[[tables.hosted_load.rows.cells]]
+noisy = true
+outliers = 0
+range = "70 µs..87 µs"
+ratio = "≈1.00x"
+samples = [
+    69.78,
+    87.46000000000001,
+    70.89,
+    81.159,
+    74.55,
+]
+spread = "±10%"
+text = "75 µs"
+tint = "faster"
+value = 74.55
+
+[[tables.hosted_load.rows.cells]]
+noisy = false
+outliers = 0
+range = "308 µs..340 µs"
+ratio = "4.21x"
+samples = [
+    340.079,
+    313.74899999999997,
+    313.819,
+    327.169,
+    308.079,
+]
+spread = "±4%"
+text = "314 µs"
+tint = "faster"
+value = 313.819
+
+[[tables.hosted_load.rows.cells]]
+noisy = true
+outliers = 0
+range = "311 µs..365 µs"
+ratio = "4.63x"
+samples = [
+    365.459,
+    345.009,
+    352.339,
+    322.819,
+    310.809,
+]
+spread = "±7%"
+text = "345 µs"
+tint = "faster"
+value = 345.009
+
+[[tables.hosted_load.rows.cells]]
+noisy = false
+outliers = 0
+range = "1,780,955 µs..1,996,553 µs"
+ratio = "24986.88x"
+samples = [
+    1812983.496,
+    1862772.1770000001,
+    1996553.4969999997,
+    1780955.085,
+    1955093.811,
+]
+spread = "±5%"
+text = "1,862,772 µs"
+tint = "worst"
+value = 1862772.1770000001
+
+[[tables.hosted_load.rows.cells]]
+noisy = false
+outliers = 0
+range = "509 µs..538 µs"
+ratio = "6.95x"
+samples = [
+    508.83799999999997,
+    518.028,
+    508.709,
+    537.1189999999999,
+    537.998,
+]
+spread = "±3%"
+text = "518 µs"
+tint = "par"
+value = 518.028
+
+[[tables.hosted_load.rows]]
+higher_is_better = false
+name = "response p95"
+network_bound = false
+
+[[tables.hosted_load.rows.cells]]
+noisy = true
+outliers = 0
+range = "122 µs..177 µs"
+ratio = "≈1.00x"
+samples = [
+    128.07000000000002,
+    177.329,
+    121.86,
+    124.8,
+    148.1,
+]
+spread = "±17%"
+text = "128 µs"
+tint = "faster"
+value = 128.07000000000002
+
+[[tables.hosted_load.rows.cells]]
+noisy = true
+outliers = 0
+range = "557 µs..684 µs"
+ratio = "4.47x"
+samples = [
+    634.308,
+    556.688,
+    684.2280000000001,
+    572.7479999999999,
+    567.0780000000001,
+]
+spread = "±9%"
+text = "573 µs"
+tint = "faster"
+value = 572.7479999999999
+
+[[tables.hosted_load.rows.cells]]
+noisy = true
+outliers = 0
+range = "475 µs..627 µs"
+ratio = "4.26x"
+samples = [
+    601.408,
+    544.949,
+    627.0680000000001,
+    475.19800000000004,
+    479.909,
+]
+spread = "±13%"
+text = "545 µs"
+tint = "faster"
+value = 544.949
+
+[[tables.hosted_load.rows.cells]]
+noisy = true
+outliers = 0
+range = "3,349,432 µs..4,186,446 µs"
+ratio = "26589.19x"
+samples = [
+    3349431.671,
+    3405278.1950000003,
+    3611587.8019999997,
+    3398409.1040000003,
+    4186446.3360000006,
+]
+spread = "±10%"
+text = "3,405,278 µs"
+tint = "worst"
+value = 3405278.1950000003
+
+[[tables.hosted_load.rows.cells]]
+noisy = true
+outliers = 0
+range = "763 µs..896 µs"
+ratio = "6.02x"
+samples = [
+    895.798,
+    770.368,
+    870.957,
+    762.5880000000001,
+    769.6279999999999,
+]
+spread = "±8%"
+text = "770 µs"
+tint = "par"
+value = 770.368
+
+[[tables.hosted_load.rows]]
+higher_is_better = false
+name = "response p99"
+network_bound = false
+
+[[tables.hosted_load.rows.cells]]
+noisy = true
+outliers = 0
+range = "142 µs..262 µs"
+ratio = "≈1.00x"
+samples = [
+    186.26999999999998,
+    262.24899999999997,
+    141.64000000000001,
+    150.82999999999998,
+    239.67,
+]
+spread = "±27%"
+text = "186 µs"
+tint = "faster"
+value = 186.26999999999998
+
+[[tables.hosted_load.rows.cells]]
+noisy = true
+outliers = 0
+range = "1,122 µs..2,054 µs"
+ratio = "7.32x"
+samples = [
+    1364.116,
+    2053.574,
+    1393.866,
+    1121.817,
+    1339.766,
+]
+spread = "±24%"
+text = "1,364 µs"
+tint = "par"
+value = 1364.116
+
+[[tables.hosted_load.rows.cells]]
+noisy = true
+outliers = 0
+range = "646 µs..989 µs"
+ratio = "4.50x"
+samples = [
+    898.077,
+    839.0780000000001,
+    989.0669999999999,
+    646.068,
+    649.918,
+]
+spread = "±19%"
+text = "839 µs"
+tint = "faster"
+value = 839.0780000000001
+
+[[tables.hosted_load.rows.cells]]
+noisy = true
+outliers = 0
+range = "3,473,112 µs..4,446,515 µs"
+ratio = "19135.50x"
+samples = [
+    3473112.057,
+    3560343.654,
+    3783782.514,
+    3564369.1840000004,
+    4446515.444,
+]
+spread = "±11%"
+text = "3,564,369 µs"
+tint = "worst"
+value = 3564369.1840000004
+
+[[tables.hosted_load.rows.cells]]
+noisy = true
+outliers = 0
+range = "890 µs..1,117 µs"
+ratio = "5.15x"
+samples = [
+    1117.367,
+    959.887,
+    1084.147,
+    889.597,
+    937.207,
+]
+spread = "±10%"
+text = "960 µs"
+tint = "faster"
+value = 959.887
+
+[[tables.hosted_load.rows]]
+higher_is_better = false
+name = "scheduled p50"
+network_bound = false
+
+[[tables.hosted_load.rows.cells]]
+noisy = true
+outliers = 0
+range = "1,004 µs..1,586 µs"
+ratio = "≈1.00x"
+samples = [
+    1536.904,
+    1003.6669999999999,
+    1015.8610000000001,
+    1472.674,
+    1585.596,
+]
+spread = "±22%"
+text = "1,473 µs"
+tint = "faster"
+value = 1472.674
+
+[[tables.hosted_load.rows.cells]]
+noisy = true
+outliers = 0
+range = "1,243 µs..1,900 µs"
+ratio = "≈0.96x"
+samples = [
+    1409.93,
+    1899.742,
+    1700.855,
+    1384.0040000000001,
+    1243.4989999999998,
+]
+spread = "±17%"
+text = "1,410 µs"
+tint = "faster"
+value = 1409.93
+
+[[tables.hosted_load.rows.cells]]
+noisy = true
+outliers = 0
+range = "1,000 µs..1,881 µs"
+ratio = "≈1.13x"
+samples = [
+    1880.753,
+    999.9399999999999,
+    1798.6589999999999,
+    1474.956,
+    1661.5910000000001,
+]
+spread = "±22%"
+text = "1,662 µs"
+tint = "faster"
+value = 1661.5910000000001
+
+[[tables.hosted_load.rows.cells]]
+noisy = false
+outliers = 0
+range = "1,781,197 µs..1,997,892 µs"
+ratio = "1265.83x"
+samples = [
+    1813925.959,
+    1864157.9479999999,
+    1997892.4710000001,
+    1781196.963,
+    1956871.214,
+]
+spread = "±5%"
+text = "1,864,158 µs"
+tint = "worst"
+value = 1864157.9479999999
+
+[[tables.hosted_load.rows.cells]]
+noisy = true
+outliers = 0
+range = "1,317 µs..1,979 µs"
+ratio = "≈1.16x"
+samples = [
+    1706.931,
+    1316.787,
+    1978.7429999999997,
+    1801.0059999999999,
+    1425.806,
+]
+spread = "±17%"
+text = "1,707 µs"
+tint = "faster"
+value = 1706.931
+
+[[tables.hosted_load.rows]]
+higher_is_better = false
+name = "scheduled p95"
+network_bound = false
+
+[[tables.hosted_load.rows.cells]]
+noisy = true
+outliers = 0
+range = "1,461 µs..2,060 µs"
+ratio = "≈1.00x"
+samples = [
+    1995.8659999999998,
+    1461.485,
+    1466.726,
+    1929.055,
+    2059.756,
+]
+spread = "±17%"
+text = "1,929 µs"
+tint = "faster"
+value = 1929.055
+
+[[tables.hosted_load.rows.cells]]
+noisy = true
+outliers = 0
+range = "1,784 µs..2,410 µs"
+ratio = "≈0.99x"
+samples = [
+    1918.049,
+    2409.947,
+    2235.816,
+    1888.923,
+    1784.37,
+]
+spread = "±13%"
+text = "1,918 µs"
+tint = "faster"
+value = 1918.049
+
+[[tables.hosted_load.rows.cells]]
+noisy = true
+outliers = 0
+range = "1,479 µs..2,397 µs"
+ratio = "≈1.12x"
+samples = [
+    2397.193,
+    1479.127,
+    2318.108,
+    1952.042,
+    2151.688,
+]
+spread = "±18%"
+text = "2,152 µs"
+tint = "faster"
+value = 2151.688
+
+[[tables.hosted_load.rows.cells]]
+noisy = true
+outliers = 0
+range = "3,350,017 µs..4,188,137 µs"
+ratio = "1765.73x"
+samples = [
+    3350016.907,
+    3406199.092,
+    3612331.804,
+    3399204.422,
+    4188137.253,
+]
+spread = "±10%"
+text = "3,406,199 µs"
+tint = "worst"
+value = 3406199.092
+
+[[tables.hosted_load.rows.cells]]
+noisy = true
+outliers = 0
+range = "1,802 µs..2,594 µs"
+ratio = "≈1.18x"
+samples = [
+    2377.8940000000002,
+    1802.0620000000001,
+    2594.3070000000002,
+    2270.7980000000002,
+    1910.37,
+]
+spread = "±15%"
+text = "2,271 µs"
+tint = "faster"
+value = 2270.7980000000002
+
+[[tables.hosted_load.rows]]
+higher_is_better = false
+name = "scheduled p99"
+network_bound = false
+
+[[tables.hosted_load.rows.cells]]
+noisy = true
+outliers = 0
+range = "1,527 µs..2,153 µs"
+ratio = "≈1.00x"
+samples = [
+    2040.0779999999997,
+    1683.278,
+    1527.483,
+    1976.4499999999998,
+    2152.629,
+]
+spread = "±14%"
+text = "1,976 µs"
+tint = "faster"
+value = 1976.4499999999998
+
+[[tables.hosted_load.rows.cells]]
+noisy = true
+outliers = 0
+range = "2,178 µs..4,079 µs"
+ratio = "1.35x"
+samples = [
+    2659.678,
+    4078.966,
+    2939.742,
+    2354.5609999999997,
+    2178.0879999999997,
+]
+spread = "±26%"
+text = "2,660 µs"
+tint = "faster"
+value = 2659.678
+
+[[tables.hosted_load.rows.cells]]
+noisy = true
+outliers = 0
+range = "1,645 µs..2,622 µs"
+ratio = "≈1.15x"
+samples = [
+    2594.903,
+    1644.897,
+    2621.51,
+    2095.5119999999997,
+    2265.605,
+]
+spread = "±18%"
+text = "2,266 µs"
+tint = "faster"
+value = 2265.605
+
+[[tables.hosted_load.rows.cells]]
+noisy = true
+outliers = 0
+range = "3,473,676 µs..4,447,935 µs"
+ratio = "1803.59x"
+samples = [
+    3473676.351,
+    3561045.393,
+    3784822.645,
+    3564704.7619999996,
+    4447935.1959999995,
+]
+spread = "±11%"
+text = "3,564,705 µs"
+tint = "worst"
+value = 3564704.7619999996
+
+[[tables.hosted_load.rows.cells]]
+noisy = true
+outliers = 0
+range = "2,071 µs..2,801 µs"
+ratio = "≈1.25x"
+samples = [
+    2600.468,
+    2071.346,
+    2801.436,
+    2476.554,
+    2103.6420000000003,
+]
+spread = "±13%"
+text = "2,477 µs"
+tint = "faster"
+value = 2476.554
+
+[tables.hosted_parallel]
+baseline = "peryx"
+label = "Four simultaneous npm ci clients"
+
+[[tables.hosted_parallel.parties]]
+name = "peryx"
+url = "https://peryx.readthedocs.io/"
+version = ""
+
+[[tables.hosted_parallel.parties]]
+name = "verdaccio"
+url = "https://www.verdaccio.org/"
+version = ""
+
+[[tables.hosted_parallel.parties]]
+name = "nexus"
+url = "https://help.sonatype.com/en/npm-registry.html"
+version = ""
+
+[[tables.hosted_parallel.parties]]
+name = "gitlab"
+url = "https://docs.gitlab.com/user/packages/npm_registry/"
+version = ""
+
+[[tables.hosted_parallel.parties]]
+name = "gitea"
+url = "https://docs.gitea.com/usage/packages/npm/"
+version = ""
+
+[[tables.hosted_parallel.rows]]
+higher_is_better = false
+name = "hosted"
+network_bound = false
+
+[[tables.hosted_parallel.rows.cells]]
+noisy = false
+outliers = 0
+range = "266 ms..285 ms"
+ratio = "≈1.00x"
+samples = [
+    0.274736337,
+    0.276287013,
+    0.284750249,
+    0.26626177,
+    0.274229118,
+]
+spread = "±2%"
+text = "275 ms"
+tint = "faster"
+value = 0.274736337
+
+[[tables.hosted_parallel.rows.cells]]
+noisy = false
+outliers = 0
+range = "272 ms..287 ms"
+ratio = "≈1.01x"
+samples = [
+    0.27754245,
+    0.276743812,
+    0.272383344,
+    0.286562125,
+    0.278642787,
+]
+spread = "±2%"
+text = "278 ms"
+tint = "faster"
+value = 0.27754245
+
+[[tables.hosted_parallel.rows.cells]]
+noisy = false
+outliers = 0
+range = "271 ms..281 ms"
+ratio = "≈1.01x"
+samples = [
+    0.281257999,
+    0.277819949,
+    0.271252117,
+    0.271771095,
+    0.276764112,
+]
+spread = "±2%"
+text = "277 ms"
+tint = "faster"
+value = 0.276764112
+
+[[tables.hosted_parallel.rows.cells]]
+noisy = true
+outliers = 0
+range = "380 ms..457 ms"
+ratio = "1.44x"
+samples = [
+    0.425887417,
+    0.379953205,
+    0.395484082,
+    0.386225888,
+    0.45747926,
+]
+spread = "±8%"
+text = "395 ms"
+tint = "par"
+value = 0.395484082
+
+[[tables.hosted_parallel.rows.cells]]
+noisy = true
+outliers = 0
+range = "538 ms..731 ms"
+ratio = "2.36x"
+samples = [
+    0.647863921,
+    0.698075542,
+    0.73138386,
+    0.537872577,
+    0.591201268,
+]
+spread = "±12%"
+text = "648 ms"
+tint = "mild"
+value = 0.647863921
+
+[tables.hosted_throughput]
+baseline = "peryx"
+label = "Tarball throughput"
+
+[[tables.hosted_throughput.parties]]
+name = "peryx"
+url = "https://peryx.readthedocs.io/"
+version = ""
+
+[[tables.hosted_throughput.parties]]
+name = "verdaccio"
+url = "https://www.verdaccio.org/"
+version = ""
+
+[[tables.hosted_throughput.parties]]
+name = "nexus"
+url = "https://help.sonatype.com/en/npm-registry.html"
+version = ""
+
+[[tables.hosted_throughput.parties]]
+name = "gitlab"
+url = "https://docs.gitlab.com/user/packages/npm_registry/"
+version = ""
+
+[[tables.hosted_throughput.parties]]
+name = "gitea"
+url = "https://docs.gitea.com/usage/packages/npm/"
+version = ""
+
+[[tables.hosted_throughput.rows]]
+higher_is_better = true
+name = "warm, one stream"
+network_bound = false
+
+[[tables.hosted_throughput.rows.cells]]
+noisy = true
+outliers = 0
+range = "4,261 MB/s..6,369 MB/s"
+ratio = "≈1.00x"
+samples = [
+    4260.90974859962,
+    6188.292546688752,
+    6368.9084421344205,
+    5893.763050480568,
+    5862.74399016217,
+]
+spread = "±15%"
+text = "5,894 MB/s"
+tint = "faster"
+value = 5893.763050480568
+
+[[tables.hosted_throughput.rows.cells]]
+noisy = false
+outliers = 0
+range = "1,692 MB/s..1,855 MB/s"
+ratio = "0.29x"
+samples = [
+    1748.9901156364606,
+    1720.206174750254,
+    1855.3349481540822,
+    1706.786299191883,
+    1692.4003203599011,
+]
+spread = "±4%"
+text = "1,720 MB/s"
+tint = "mild"
+value = 1720.206174750254
+
+[[tables.hosted_throughput.rows.cells]]
+noisy = true
+outliers = 0
+range = "1,878 MB/s..2,183 MB/s"
+ratio = "0.34x"
+samples = [
+    2061.605969823449,
+    2005.4782254411662,
+    1935.978433418516,
+    1878.3276480922602,
+    2183.025014379972,
+]
+spread = "±6%"
+text = "2,005 MB/s"
+tint = "mild"
+value = 2005.4782254411662
+
+[[tables.hosted_throughput.rows.cells]]
+noisy = true
+outliers = 0
+range = "206 MB/s..251 MB/s"
+ratio = "0.04x"
+samples = [
+    251.1747062295518,
+    205.74896298562615,
+    251.12213945178232,
+    242.63186817561817,
+    248.33307773583834,
+]
+spread = "±8%"
+text = "248 MB/s"
+tint = "worst"
+value = 248.33307773583834
+
+[[tables.hosted_throughput.rows.cells]]
+noisy = true
+outliers = 0
+range = "241 MB/s..407 MB/s"
+ratio = "0.05x"
+samples = [
+    293.21308026079765,
+    269.04707460305644,
+    290.26439452386694,
+    240.91033568204517,
+    407.2377740449637,
+]
+spread = "±21%"
+text = "290 MB/s"
+tint = "worst"
+value = 290.26439452386694
+
+[[tables.hosted_throughput.rows]]
+higher_is_better = true
+name = "warm, eight streams"
+network_bound = false
+
+[[tables.hosted_throughput.rows.cells]]
+noisy = true
+outliers = 0
+range = "1,391 MB/s..9,725 MB/s"
+ratio = "≈1.00x"
+samples = [
+    3844.0370983026646,
+    1390.7348720412801,
+    8269.3968154679,
+    7701.966468049637,
+    9725.390132766988,
+]
+spread = "±56%"
+text = "7,702 MB/s"
+tint = "faster"
+value = 7701.966468049637
+
+[[tables.hosted_throughput.rows.cells]]
+noisy = false
+outliers = 0
+range = "2,912 MB/s..3,279 MB/s"
+ratio = "≈0.40x"
+samples = [
+    2912.287992959231,
+    3101.2759758391835,
+    3080.116689956811,
+    3279.289261763805,
+    3005.331369812934,
+]
+spread = "±4%"
+text = "3,080 MB/s"
+tint = "par"
+value = 3080.116689956811
+
+[[tables.hosted_throughput.rows.cells]]
+noisy = true
+outliers = 0
+range = "8,021 MB/s..9,210 MB/s"
+ratio = "≈1.09x"
+samples = [
+    8662.156186471466,
+    8174.556297445148,
+    9209.779373940815,
+    8020.847484771988,
+    8399.901560685295,
+]
+spread = "±6%"
+text = "8,400 MB/s"
+tint = "faster"
+value = 8399.901560685295
+
+[[tables.hosted_throughput.rows.cells]]
+noisy = true
+outliers = 0
+range = "310 MB/s..581 MB/s"
+ratio = "0.07x"
+samples = [
+    310.1310128019511,
+    530.0695903815673,
+    557.2979971356074,
+    581.3478338457398,
+    572.7986740938633,
+]
+spread = "±22%"
+text = "557 MB/s"
+tint = "veryslow"
+value = 557.2979971356074
+
+[[tables.hosted_throughput.rows.cells]]
+noisy = true
+outliers = 0
+range = "216 MB/s..346 MB/s"
+ratio = "0.03x"
+samples = [
+    215.6192354180839,
+    223.78855832117046,
+    220.8152151900515,
+    301.18523664321543,
+    345.8608934503016,
+]
+spread = "±23%"
+text = "224 MB/s"
+tint = "worst"
+value = 223.78855832117046

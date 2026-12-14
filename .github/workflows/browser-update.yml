@@ -85,6 +85,7 @@ jobs:
             crates/peryx-web/tests/frontend/package.json | crates/peryx-web/tests/frontend/package-lock.json) ;;
             crates/peryx-ecosystem-pypi/tests/frontend/package.json | crates/peryx-ecosystem-pypi/tests/frontend/package-lock.json) ;;
             crates/peryx-ecosystem-oci/tests/frontend/package.json | crates/peryx-ecosystem-oci/tests/frontend/package-lock.json) ;;
+            crates/peryx-ecosystem-npm/tests/frontend/package.json | crates/peryx-ecosystem-npm/tests/frontend/package-lock.json) ;;
             site/static/diagrams/*.svg) ;;
             *)
               echo "::error::unexpected browser update path: $path" >&2

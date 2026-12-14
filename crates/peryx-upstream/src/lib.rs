@@ -1,3 +1,5 @@
+mod cache;
+pub use cache::{ResponseCachePolicy, response_cache_policy};
 pub mod client;
 mod route;
 

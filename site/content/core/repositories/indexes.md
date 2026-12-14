@@ -52,6 +52,9 @@ PyPI uses the distribution filename as the default candidate key. A hosted file 
 filename, while distinct versions remain in the merged project page. Project-name isolation requires an explicit
 [PyPI fallback policy](@/ecosystems/pypi/reference/policy.md#project-isolation).
 
+npm uses the entire package name, including its scope. A hosted match hides all upstream versions and tags. Use the
+[npm fallback policy](@/ecosystems/npm/reference/policy.md) to reserve a scope before its first publish.
+
 Nesting does not change the rule. A virtual member contributes the cached and hosted leaves it reaches, each with its
 own source, after that member has applied its own policy. Precedence and the source policy of the enclosing index then
 run over those leaves, so a cache two levels down never outranks a hosted sibling.

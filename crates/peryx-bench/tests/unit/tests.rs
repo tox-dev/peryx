@@ -553,6 +553,8 @@ async fn runner_parses_and_runs_owner_suite() {
                 OsString::from("peryx-bench"),
                 OsString::from("--report"),
                 report.clone().into_os_string(),
+                OsString::from("--machine-report"),
+                directory.path().join("host.toml").into_os_string(),
                 OsString::from("--scratch"),
                 scratch.clone().into_os_string(),
                 OsString::from("--suite-value"),
@@ -562,6 +564,8 @@ async fn runner_parses_and_runs_owner_suite() {
         .await
         .unwrap();
 
+    assert!(directory.path().join("host.toml").is_file());
+    assert!(!directory.path().join("machine.toml").exists());
     assert_eq!(
         (
             report.is_file(),
