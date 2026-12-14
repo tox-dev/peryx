@@ -260,3 +260,56 @@ async fn hosted_preflight_rejects_redirects_to_another_registry() {
     assert!(!context.report_path().exists());
     assert!(error.to_string().contains("unexpected redirect"));
 }
+
+#[tokio::test]
+async fn hosted_runs_reject_duplicate_names_and_wrong_installed_packages() {
+    let source = MockServer::start().await;
+    let bytes = tarball("other");
+    let integrity = format!("sha512-{}", STANDARD.encode(Sha512::digest(&bytes)));
+    Mock::given(path("/pkg/-/pkg-1.0.0.tgz"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(bytes))
+        .expect(2)
+        .mount(&source)
+        .await;
+    let suite = Suite {
+        origin: "https://unused.invalid",
+        pins: &[Pin {
+            name: "pkg",
+            version: "1.0.0",
+            integrity: &integrity,
+        }],
+    };
+    let target = format!("peryx={}", source.uri());
+    let root = tempfile::tempdir().unwrap();
+    let context = BenchmarkContext::with_scratch(
+        peryx_test_support::peryx_binary(),
+        root.path().join("report.toml"),
+        root.path().into(),
+    );
+    let http = peryx_bench_core::servers::http_client().unwrap();
+    for (args, message) in [
+        (
+            vec!["npm", "--hosted", &target, "--hosted", &target],
+            "duplicate registry peryx",
+        ),
+        (
+            vec!["npm", "--hosted", &target],
+            "warming peryx: wrong installed package",
+        ),
+    ] {
+        let matches = suite.configure(clap::Command::new("npm")).get_matches_from(args);
+        let error = suite
+            .run(BenchmarkRun {
+                context: &context,
+                rounds: 1,
+                only: "",
+                skip: &[],
+                http: &http,
+                matches: &matches,
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(format!("{error:#}"), message);
+        assert!(!context.report_path().exists());
+    }
+}
