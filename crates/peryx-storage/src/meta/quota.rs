@@ -394,13 +394,29 @@ impl MetaStore {
     where
         E: From<MetaError> + From<QuotaError>,
     {
+        self.commit_driver_txn_release_allocations([allocation], release_allocation, body)
+    }
+
+    /// # Errors
+    /// Rolls back the driver changes and all quota releases if any operation fails.
+    pub fn commit_driver_txn_release_allocations<'a, T, E>(
+        &self,
+        allocations: impl IntoIterator<Item = QuotaAllocation<'a>>,
+        release_allocation: impl FnOnce(&T) -> bool,
+        body: impl FnOnce(&mut super::DriverTxn) -> Result<(T, Vec<Vec<u8>>), E>,
+    ) -> Result<T, E>
+    where
+        E: From<MetaError> + From<QuotaError>,
+    {
         self.commit_driver_txn_at(
             None,
             None,
             true,
             move |txn, value| {
                 if release_allocation(value) {
-                    release_committed_allocation(txn, &allocation)?;
+                    for allocation in allocations {
+                        release_committed_allocation(txn, &allocation)?;
+                    }
                 }
                 Ok(())
             },

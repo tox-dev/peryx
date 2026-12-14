@@ -166,3 +166,72 @@ impl BlobReferenceDriver for Npm {
         Ok(digests)
     }
 }
+
+impl Record {
+    pub fn unpublish(
+        mut self,
+        state: &ServingState,
+        hosted: &Index,
+        revision: &str,
+        update: Option<Package>,
+    ) -> Result<(), StatusCode> {
+        if self.package.fields.get("_rev").and_then(serde_json::Value::as_str) != Some(revision) {
+            return Err(StatusCode::CONFLICT);
+        }
+        let name = &self.package.name;
+        let key = key(hosted, name);
+        let mut removed = std::mem::take(&mut self.blobs);
+        let data = if let Some(update) = update {
+            if update.versions.is_empty()
+                || update.name != *name
+                || update.versions.len() + 1 != removed.len()
+                || !update.versions.keys().all(|v| removed.contains_key(v))
+            {
+                return Err(StatusCode::BAD_REQUEST);
+            }
+            self.package.versions.retain(|v, _| update.versions.contains_key(v));
+            self.blobs = removed.extract_if(.., |v, _| update.versions.contains_key(v)).collect();
+            let tags = &mut self.package.tags;
+            let latest_removed = tags.get("latest").is_some_and(|v| removed.contains_key(v));
+            tags.retain(|_, v| !removed.contains_key(v));
+            if latest_removed
+                && let Some(version) = self
+                    .package
+                    .versions
+                    .keys()
+                    .max_by_key(|v| semver::Version::parse(v).ok())
+            {
+                tags.insert("latest".into(), version.clone());
+            }
+            self.package.revise();
+            Some(serde_json::to_vec(&self).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?)
+        } else {
+            None
+        };
+        let allocations = removed
+            .iter()
+            .map(|(version, digest)| peryx_storage::meta::QuotaAllocation {
+                repository: &hosted.name,
+                resource: Some(&self.package.name),
+                group: Some(version),
+                digest,
+            });
+        state
+            .meta
+            .commit_driver_txn_release_allocations::<_, QuotaError>(
+                allocations,
+                |()| true,
+                |txn| {
+                    if let Some(data) = data {
+                        txn.put(&key, &data)?;
+                    } else {
+                        txn.remove(&key)?;
+                    }
+                    Ok(((), Vec::new()))
+                },
+            )
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        state.invalidate_search_resource(&self.package.name);
+        Ok(())
+    }
+}

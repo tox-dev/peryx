@@ -16,6 +16,11 @@ pub struct Package {
 }
 
 impl Package {
+    pub fn revise(&mut self) {
+        self.fields
+            .insert("_rev".into(), Value::String(uuid::Uuid::new_v4().to_string()));
+    }
+
     pub fn valid(&self, name: &str) -> bool {
         self.name == name
             && self.versions.iter().all(|(version, manifest)| {
@@ -35,21 +40,22 @@ impl Package {
 }
 
 #[derive(Deserialize)]
-struct Publication {
+pub struct Publication {
     #[serde(rename = "_attachments")]
-    attachments: BTreeMap<String, Attachment>,
+    pub attachments: Option<BTreeMap<String, Attachment>>,
     #[serde(flatten)]
-    package: Package,
+    pub package: Package,
 }
 
 #[derive(Deserialize)]
-struct Attachment {
+pub struct Attachment {
     length: usize,
     data: String,
 }
 
-pub fn publication(name: &str, body: &[u8]) -> Option<(Package, Vec<u8>)> {
-    let Publication { attachments, package } = serde_json::from_slice(body).ok()?;
+pub fn publication(name: &str, document: Publication) -> Option<(Package, Vec<u8>)> {
+    let Publication { attachments, package } = document;
+    let attachments = attachments?;
     if !package.valid(name) || package.versions.len() != 1 || attachments.len() != 1 {
         return None;
     }

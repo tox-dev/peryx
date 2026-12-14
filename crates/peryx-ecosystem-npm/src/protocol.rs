@@ -20,7 +20,7 @@ use serde_json::json;
 
 use crate::Npm;
 use crate::cache::{self, MAX_TARBALL};
-use crate::package::{basename, parse_path, publication, valid_tag};
+use crate::package::{Package, Publication, basename, parse_path, publication, valid_tag};
 use crate::store::{Record, check_digest, key};
 
 #[async_trait]
@@ -112,6 +112,19 @@ async fn read(
         .map_err(|_| StatusCode::BAD_REQUEST)?;
     if path == "-/ping" {
         return Ok(Json(json!({})).into_response());
+    }
+    if path == "-/whoami" {
+        let credential = credentials(headers);
+        for pos in composed_indexes(&state.indexes, position) {
+            let identity = state
+                .index_at(pos)
+                .acl
+                .identify_credentials(credential.as_ref(), (state.clock)());
+            if let peryx_identity::Principal::Named { subject } = identity.principal {
+                return Ok(Json(json!({"username":subject})).into_response());
+            }
+        }
+        return Err(StatusCode::UNAUTHORIZED);
     }
     let tags = path
         .strip_prefix("-/package/")
@@ -227,12 +240,15 @@ async fn write(state: &ServingState, request: Request) -> Result<Response, Statu
         .map_err(|_| StatusCode::BAD_REQUEST)?;
     let tags = path.strip_prefix("-/package/");
     let (name, rest) = parse_path(tags.unwrap_or(&path)).ok_or(StatusCode::BAD_REQUEST)?;
+    let revision = rest.strip_prefix("-rev/").filter(|_| tags.is_none());
     let tag = match tags {
         Some(_) => Some(
             rest.strip_prefix("dist-tags/")
                 .filter(|tag| valid_tag(tag))
                 .ok_or(StatusCode::BAD_REQUEST)?,
         ),
+        None if revision.is_some() => None,
+        None if parts.method == Method::DELETE && rest.starts_with("-/") => return Err(StatusCode::NOT_FOUND),
         None if rest.is_empty() && parts.method == Method::PUT => None,
         None => return Err(StatusCode::METHOD_NOT_ALLOWED),
     };
@@ -244,12 +260,35 @@ async fn write(state: &ServingState, request: Request) -> Result<Response, Statu
         } => state.index_at(pos),
         _ => return Err(StatusCode::METHOD_NOT_ALLOWED),
     };
-    permit(state, hosted, credentials(&parts.headers).as_ref(), name, Action::Write)?;
+    let action = if revision.is_some() {
+        Action::Delete
+    } else {
+        Action::Write
+    };
+    permit(state, hosted, credentials(&parts.headers).as_ref(), name, action)?;
     index
         .policy
         .check_resource(PolicyAction::Upload, name)
         .map_err(|_| StatusCode::FORBIDDEN)?;
     let key = key(hosted, name);
+    if let Some(revision) = revision {
+        if !matches!(hosted.kind, IndexKind::Hosted { volatile: true }) {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        let update = if parts.method == Method::DELETE {
+            None
+        } else {
+            let bytes = to_bytes(body, 32 * 1024 * 1024)
+                .await
+                .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
+            Some(serde_json::from_slice(&bytes).map_err(|_| StatusCode::BAD_REQUEST)?)
+        };
+        let _guard = flight_gate(&state.cache.inflight, &key).lock().await;
+        Record::load(&state.meta, &key)?
+            .ok_or(StatusCode::NOT_FOUND)?
+            .unpublish(state, hosted, revision, update)?;
+        return Ok(Json(json!({"ok":true})).into_response());
+    }
     if let Some(tag) = tag {
         let version = if parts.method == Method::DELETE {
             None
@@ -267,14 +306,30 @@ async fn write(state: &ServingState, request: Request) -> Result<Response, Statu
         } else {
             record.package.tags.remove(tag).ok_or(StatusCode::NOT_FOUND)?;
         }
+        record.package.revise();
         record.save(state, &key)?;
         return Ok(Json(json!({"ok":true})).into_response());
     }
+    publish(state, index, hosted, name, key, body).await
+}
+
+async fn publish(
+    state: &ServingState,
+    index: &Index,
+    hosted: &Index,
+    name: &str,
+    key: String,
+    body: Body,
+) -> Result<Response, StatusCode> {
     let body = to_bytes(body, MAX_TARBALL * 4 / 3 + 1024 * 1024)
         .await
         .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
-    let (package, bytes) = publication(name, &body).ok_or(StatusCode::BAD_REQUEST)?;
+    let document: Publication = serde_json::from_slice(&body).map_err(|_| StatusCode::BAD_REQUEST)?;
     drop(body);
+    if document.attachments.is_none() {
+        return deprecate(state, &key, name, document.package).await;
+    }
+    let (package, bytes) = publication(name, document).ok_or(StatusCode::BAD_REQUEST)?;
     let limit = [index, hosted]
         .iter()
         .filter_map(|target| target.policy.max_artifact_size())
@@ -293,6 +348,31 @@ async fn write(state: &ServingState, request: Request) -> Result<Response, Statu
     record.package.fields.extend(package.fields);
     record.package.versions.insert(version.clone(), manifest);
     record.package.tags.extend(package.tags);
+    record.package.revise();
     record.publish(state, index, hosted, &version, &bytes).await?;
     Ok((StatusCode::CREATED, Json(json!({"ok":true,"id":name}))).into_response())
+}
+
+async fn deprecate(state: &ServingState, key: &str, name: &str, update: Package) -> Result<Response, StatusCode> {
+    if update.name != name || !update.fields.contains_key("_rev") {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let _guard = flight_gate(&state.cache.inflight, key).lock().await;
+    let mut record = Record::load(&state.meta, key)?.ok_or(StatusCode::NOT_FOUND)?;
+    if update.fields.get("_rev") != record.package.fields.get("_rev")
+        || !update.versions.keys().eq(record.package.versions.keys())
+    {
+        return Err(StatusCode::CONFLICT);
+    }
+    for (version, manifest) in &mut record.package.versions {
+        if let Some(message) = update.versions[version].get("deprecated") {
+            if !message.is_string() {
+                return Err(StatusCode::BAD_REQUEST);
+            }
+            manifest["deprecated"] = message.clone();
+        }
+    }
+    record.package.revise();
+    record.save(state, key)?;
+    Ok(Json(json!({"ok":true})).into_response())
 }

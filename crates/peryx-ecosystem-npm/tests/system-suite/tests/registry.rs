@@ -719,3 +719,126 @@ async fn metadata_failure_during_upload_does_not_acknowledge_a_publish() {
     assert!(fault.triggered());
     fault.disable();
 }
+
+async fn metadata(router: &Router) -> Value {
+    serde_json::from_slice(&request(router, "GET", "/team/npm/pkg?write=true", "", StatusCode::OK).await).unwrap()
+}
+
+#[tokio::test]
+async fn token_identity_is_scoped_to_the_registry() {
+    let dir = tempfile::tempdir().unwrap();
+    let router = registry(&dir, "https://registry.example", true);
+    let response = request(&router, "GET", "/team/npm/-/whoami", "", StatusCode::OK).await;
+    assert_eq!(
+        serde_json::from_slice::<Value>(&response).unwrap(),
+        json!({"username":"writer"})
+    );
+    request(&router, "GET", "/remote/-/whoami", "", StatusCode::UNAUTHORIZED).await;
+}
+
+#[tokio::test]
+async fn deprecation_changes_only_the_warning() {
+    let dir = tempfile::tempdir().unwrap();
+    let router = registry(&dir, "https://registry.example", true);
+    let path = "/local/pkg";
+    request(
+        &router,
+        "PUT",
+        path,
+        &publish("pkg", "1.0.0").to_string(),
+        StatusCode::CREATED,
+    )
+    .await;
+    request(
+        &router,
+        "PUT",
+        path,
+        &publish("pkg", "2.0.0").to_string(),
+        StatusCode::CREATED,
+    )
+    .await;
+    let mut doc = metadata(&router).await;
+    let dist = doc["versions"]["1.0.0"]["dist"].clone();
+    doc["versions"]["1.0.0"]["dist"] = Value::Null;
+    doc["versions"]["1.0.0"]["deprecated"] = json!(true);
+    request(&router, "PUT", path, &doc.to_string(), StatusCode::BAD_REQUEST).await;
+    doc["versions"]["1.0.0"]["deprecated"] = json!("use v2");
+    request(&router, "PUT", path, &doc.to_string(), StatusCode::OK).await;
+    request(&router, "PUT", path, &doc.to_string(), StatusCode::CONFLICT).await;
+    let updated = metadata(&router).await;
+    assert_eq!(updated["versions"]["1.0.0"]["deprecated"], "use v2");
+    assert_eq!(updated["versions"]["1.0.0"]["dist"], dist);
+    request(
+        &router,
+        "PUT",
+        path,
+        &package("pkg", "1.0.0", "unused").to_string(),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn unpublish_releases_quota_and_moves_latest() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut settings = config(&dir, "https://registry.example", true);
+    settings.indexes[1].tokens[0]
+        .actions
+        .insert(peryx_identity::Action::Delete);
+    let router = build_router(&settings).unwrap();
+    for v in ["1.0.0", "1.1.0", "1.2.0"] {
+        request(
+            &router,
+            "PUT",
+            "/team/npm/pkg",
+            &publish("pkg", v).to_string(),
+            StatusCode::CREATED,
+        )
+        .await;
+    }
+    let mut doc = metadata(&router).await;
+    let path = format!("/team/npm/pkg/-rev/{}", doc["_rev"].as_str().unwrap());
+    request(&router, "PUT", &path, &doc.to_string(), StatusCode::BAD_REQUEST).await;
+    doc["versions"].as_object_mut().unwrap().remove("1.2.0");
+    request(&router, "PUT", &path, &doc.to_string(), StatusCode::OK).await;
+    request(&router, "DELETE", &path, "", StatusCode::CONFLICT).await;
+    let updated = metadata(&router).await;
+    assert_eq!(updated["dist-tags"]["latest"], "1.1.0");
+    let rev = updated["_rev"].as_str().unwrap();
+    request(
+        &router,
+        "DELETE",
+        &format!("/local/pkg/-/pkg-1.2.0.tgz/-rev/{rev}"),
+        "",
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    request(&router, "GET", "/local/pkg/-/pkg-1.2.0.tgz", "", StatusCode::NOT_FOUND).await;
+    request(&router, "DELETE", &format!("/local/pkg/-rev/{rev}"), "", StatusCode::OK).await;
+    request(&router, "GET", "/local/pkg", "", StatusCode::NOT_FOUND).await;
+    request(
+        &router,
+        "PUT",
+        "/team/npm/other",
+        &publish("other", "1.0.0").to_string(),
+        StatusCode::CREATED,
+    )
+    .await;
+}
+
+#[rstest]
+#[case(true)]
+#[case(false)]
+#[tokio::test]
+async fn unpublish_requires_delete_grant_and_volatile_storage(#[case] volatile: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut settings = config(&dir, "https://registry.example", true);
+    settings.indexes[1].kind = peryx::config::IndexKind::Hosted { volatile };
+    if !volatile {
+        settings.indexes[1].tokens[0]
+            .actions
+            .insert(peryx_identity::Action::Delete);
+    }
+    let router = build_router(&settings).unwrap();
+    request(&router, "DELETE", "/local/pkg/-rev/revision", "", StatusCode::FORBIDDEN).await;
+}
