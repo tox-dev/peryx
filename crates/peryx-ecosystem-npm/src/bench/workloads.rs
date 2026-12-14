@@ -60,12 +60,36 @@ pub(super) async fn install(root: &Path, registry: &str, pins: &[Pin<'_>], clien
 
 async fn get(http: &Client, url: &str) -> anyhow::Result<axum::body::Bytes> {
     let response = http.get(url).send().await?.error_for_status()?;
-    ensure!(response.url().as_str() == url, "unexpected redirect for {url}");
+    ensure!(
+        response.status().is_success() && response.url().as_str() == url,
+        "unexpected redirect for {url}"
+    );
     Ok(response.bytes().await?)
 }
 
-pub(super) async fn throughput(http: &Client, registry: &str, pin: &Pin<'_>) -> anyhow::Result<Vec<Sample>> {
-    let url = format!("{registry}/{}", pin.tarball());
+pub(super) async fn preflight(registry: &str, pins: &[Pin<'_>]) -> anyhow::Result<()> {
+    let http = Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(60))
+        .build()?;
+    for pin in pins {
+        let bytes = get(&http, &pin.download(registry)).await?;
+        ensure!(
+            verified(&serde_json::json!({"integrity":pin.integrity}), &bytes),
+            "wrong hosted tarball for {}",
+            pin.name
+        );
+    }
+    Ok(())
+}
+
+pub(super) async fn throughput(
+    http: &Client,
+    registry: &str,
+    pin: &Pin<'_>,
+    cold_cache: bool,
+) -> anyhow::Result<Vec<Sample>> {
+    let url = pin.download(registry);
     let start = Instant::now();
     let reference = get(http, &url).await?;
     let cold = start.elapsed().as_secs_f64();
@@ -75,7 +99,10 @@ pub(super) async fn throughput(http: &Client, registry: &str, pin: &Pin<'_>) -> 
     );
     let size = f64::from(u32::try_from(reference.len())?) / 1e6;
     let reference = &reference;
-    let mut rows = vec![("cold, one download", Metric::Rate("MB/s"), size / cold)];
+    let mut rows = Vec::new();
+    if cold_cache {
+        rows.push(("cold, one download", Metric::Rate("MB/s"), size / cold));
+    }
     for (label, streams) in [("warm, one stream", 1), ("warm, eight streams", 8)] {
         let start = Instant::now();
         let transfers = stream::iter(0..32).map(|_| get(http, &url)).buffer_unordered(streams);
@@ -98,11 +125,17 @@ pub(super) async fn endpoints(http: &Client, registry: &str, pins: &[Pin<'_>]) -
     ] {
         let url = format!("{registry}/{}", pin.name.replace('/', "%2f"));
         let doc: Value = serde_json::from_slice(&get(http, &url).await?)?;
-        ensure!(
-            doc["versions"][pin.version]["dist"]["integrity"] == pin.integrity,
-            "wrong metadata for {}",
-            pin.name
-        );
+        let dist = &doc["versions"][pin.version]["dist"];
+        if dist.get("integrity").is_none() {
+            let bytes = get(http, &pin.download(registry)).await?;
+            ensure!(
+                verified(dist, &bytes) && verified(&serde_json::json!({"integrity":pin.integrity}), &bytes),
+                "wrong shasum for {}",
+                pin.name
+            );
+        } else {
+            ensure!(dist["integrity"] == pin.integrity, "wrong metadata for {}", pin.name);
+        }
         let start = Instant::now();
         stream::iter(0..1000)
             .map(|_| get(http, &url))

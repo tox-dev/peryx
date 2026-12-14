@@ -30,17 +30,53 @@ impl BenchmarkSuite for Suite<'_> {
     }
 
     fn configure(&self, command: clap::Command) -> clap::Command {
-        command
+        command.arg(
+            clap::Arg::new("hosted")
+                .long("hosted")
+                .value_name("NAME=URL")
+                .help("Compare pre-populated hosted registries. Repeat for each server.")
+                .action(clap::ArgAction::Append),
+        )
+    }
+
+    fn external_servers(&self, matches: &clap::ArgMatches) -> bool {
+        matches.contains_id("hosted")
     }
 
     async fn run(&self, run: BenchmarkRun<'_>) -> anyhow::Result<()> {
         ensure!(run.rounds > 0, "at least one round required");
-        let fixture = Fixture::start(run.http, self.origin, self.pins).await?;
-        let servers = servers::all(&fixture.url)
+        let (fixture, servers) = if let Some(targets) = run.matches.get_many::<String>("hosted") {
+            let mut servers = Vec::new();
+            for target in targets {
+                let server = servers::hosted(target)?;
+                ensure!(
+                    !servers.iter().any(|s: &Server| s.name == server.name),
+                    "duplicate registry {}",
+                    server.name
+                );
+                servers.push(server);
+            }
+            (None, servers)
+        } else {
+            let fixture = Fixture::start(run.http, self.origin, self.pins).await?;
+            let servers = servers::all(&fixture.url).into();
+            (Some(fixture), servers)
+        };
+        let servers = servers
             .into_iter()
             .filter(|server| run.only.is_empty() || run.only.split(',').any(|name| name == server.name))
             .collect::<Vec<_>>();
         ensure!(!servers.is_empty(), "no matching npm registry");
+        if fixture.is_none() {
+            for server in &servers {
+                let root = tempfile::tempdir_in(run.context.scratch())?;
+                let registry = (server.base_url)(0);
+                workloads::preflight(&registry, self.pins).await?;
+                install(root.path(), &registry, self.pins, 1)
+                    .await
+                    .with_context(|| format!("warming {}", server.name))?;
+            }
+        }
         for (part, label) in [
             ("install", "One npm ci"),
             ("parallel", "Four simultaneous npm ci clients"),
@@ -49,7 +85,7 @@ impl BenchmarkSuite for Suite<'_> {
             ("load", "Metadata latency at 500 requests/s"),
         ] {
             if !run.skip.iter().any(|skip| skip == part) {
-                self.measure(&run, &fixture, &servers, part, label).await?;
+                self.measure(&run, fixture.as_ref(), &servers, part, label).await?;
             }
         }
         Ok(())
@@ -60,7 +96,7 @@ impl Suite<'_> {
     async fn measure(
         &self,
         run: &BenchmarkRun<'_>,
-        fixture: &Fixture,
+        fixture: Option<&Fixture>,
         servers: &[Server],
         part: &str,
         label: &str,
@@ -79,19 +115,23 @@ impl Suite<'_> {
                 let samples = match part {
                     "install" | "parallel" => {
                         let clients = if part == "install" { 1 } else { 4 };
-                        let cold = install(root.path(), registry, self.pins, clients).await?;
-                        let before = fixture.requests.load(Ordering::Relaxed);
-                        let warm = install(root.path(), registry, self.pins, clients).await?;
-                        ensure!(
-                            active.pid().is_none() || fixture.requests.load(Ordering::Relaxed) == before,
-                            "warm install contacted the fixture"
-                        );
-                        vec![
-                            ("cold cache", Metric::Seconds, cold),
-                            ("warm cache", Metric::Seconds, warm),
-                        ]
+                        let first = install(root.path(), registry, self.pins, clients).await?;
+                        if let Some(fixture) = fixture {
+                            let before = fixture.requests.load(Ordering::Relaxed);
+                            let warm = install(root.path(), registry, self.pins, clients).await?;
+                            ensure!(
+                                active.pid().is_none() || fixture.requests.load(Ordering::Relaxed) == before,
+                                "warm install contacted the fixture"
+                            );
+                            vec![
+                                ("cold cache", Metric::Seconds, first),
+                                ("warm cache", Metric::Seconds, warm),
+                            ]
+                        } else {
+                            vec![("hosted", Metric::Seconds, first)]
+                        }
                     }
-                    "throughput" => throughput(run.http, registry, &self.pins[0]).await?,
+                    "throughput" => throughput(run.http, registry, &self.pins[0], fixture.is_some()).await?,
                     "endpoints" => endpoints(run.http, registry, self.pins).await?,
                     _ => load(run.http, registry, &self.pins[0]).await?,
                 };
@@ -110,7 +150,7 @@ impl Suite<'_> {
             .into_iter()
             .map(|(name, metric, series)| complete_row(name, &series, run.rounds, 0, metric, Absent::Failed))
             .collect::<Vec<_>>();
-        if part == "load" {
+        if part == "load" && fixture.is_some() {
             report.extend(cost_rows(servers, &costs));
         }
         let mut result = table(label, servers, 0, report);
@@ -128,7 +168,12 @@ impl Suite<'_> {
                     .clone_into(&mut party.version);
             }
         }
-        run.context.publish(part, result).context("publish npm measurements")
+        let key = if fixture.is_some() {
+            part.to_owned()
+        } else {
+            format!("hosted_{part}")
+        };
+        run.context.publish(&key, result).context("publish npm measurements")
     }
 }
 

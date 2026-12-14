@@ -17,6 +17,10 @@ pub trait BenchmarkSuite: Send + Sync {
 
     fn configure(&self, command: Command) -> Command;
 
+    fn external_servers(&self, _matches: &ArgMatches) -> bool {
+        false
+    }
+
     async fn run(&self, run: BenchmarkRun<'_>) -> anyhow::Result<()>;
 }
 

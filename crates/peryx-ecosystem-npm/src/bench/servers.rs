@@ -74,8 +74,8 @@ log: {{ type: stdout, format: pretty, level: error }}
         },
         Server {
             name: "direct",
-            homepage: "https://registry.npmjs.org/",
-            version: "fixture-v1",
+            homepage: "#compared-registries",
+            version: "in-memory fixture v1",
             base_url: Arc::new(move |_| fixture.clone()),
             probe: Arc::new(str::to_owned),
             setup: None,
@@ -84,4 +84,43 @@ log: {{ type: stdout, format: pretty, level: error }}
             teardown: None,
         },
     ]
+}
+
+pub(super) fn hosted(value: &str) -> anyhow::Result<Server> {
+    let Some((name, url)) = value.split_once('=') else {
+        anyhow::bail!("expected NAME=URL for a hosted registry");
+    };
+    let (name, homepage) = match name {
+        "peryx" => ("peryx", "https://peryx.readthedocs.io/"),
+        "verdaccio" => ("verdaccio", "https://www.verdaccio.org/"),
+        "nexus" => ("nexus", "https://help.sonatype.com/en/npm-registry.html"),
+        "gitlab" => ("gitlab", "https://docs.gitlab.com/user/packages/npm_registry/"),
+        "gitea" => ("gitea", "https://docs.gitea.com/usage/packages/npm/"),
+        "artifactory" => (
+            "artifactory",
+            "https://docs.jfrog.com/artifactory/docs/npm-repositories",
+        ),
+        _ => anyhow::bail!("unknown npm registry {name}"),
+    };
+    let url = url::Url::parse(url)?;
+    anyhow::ensure!(
+        matches!(url.scheme(), "http" | "https")
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.query().is_none()
+            && url.fragment().is_none(),
+        "expected a public HTTP registry URL without credentials, query or fragment"
+    );
+    let root = url.as_str().trim_end_matches('/').to_owned();
+    Ok(Server {
+        name,
+        homepage,
+        version: "",
+        base_url: Arc::new(move |_| root.clone()),
+        probe: Arc::new(str::to_owned),
+        command: None,
+        setup: None,
+        configure: None,
+        teardown: None,
+    })
 }

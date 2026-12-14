@@ -275,11 +275,19 @@ impl Core {
     }
 
     async fn run(&self, cli: Cli) -> anyhow::Result<()> {
+        let external = cli.suite.external_servers(&cli.matches);
         if let Some(Mode::Ab { base, head_first }) = &cli.mode {
+            if external {
+                bail!("ab requires locally built servers");
+            }
             return self.ab(base, *head_first, &cli).await;
         }
         let context = BenchmarkContext::with_scratch(
-            self.ensure_peryx_built()?,
+            if external {
+                PathBuf::new()
+            } else {
+                self.ensure_peryx_built()?
+            },
             cli.report
                 .clone()
                 .unwrap_or_else(|| self.root.join("site/data/bench/report.toml")),

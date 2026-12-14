@@ -145,3 +145,118 @@ async fn missing_tarball_fails_the_install_instead_of_reporting_its_time() {
     assert!(error.to_string().contains("npm ci failed"));
     assert!(error.to_string().contains("404"));
 }
+
+#[test]
+fn hosted_targets_require_a_known_registry_and_a_public_url() {
+    for name in ["peryx", "verdaccio", "artifactory", "nexus", "gitlab", "gitea"] {
+        let server = servers::hosted(&format!("{name}=https://example.org/npm/")).unwrap();
+        assert_eq!(server.name, name);
+        assert_eq!((server.base_url)(0), "https://example.org/npm");
+        assert!(server.command.is_none());
+    }
+    for target in [
+        "peryx",
+        "other=https://example.org",
+        "gitlab=file:///tmp",
+        "nexus=https://user:pass@example.org",
+        "peryx=https://example.org/?key",
+        "peryx=https://example.org/#tag",
+    ] {
+        assert!(servers::hosted(target).is_err(), "{target}");
+    }
+}
+
+#[tokio::test]
+async fn hosted_gitlab_reads_scoped_attachments_and_checks_shasums() {
+    let source = MockServer::start().await;
+    let registry = "/api/v4/projects/1/packages/npm";
+    let name = "@org/lib";
+    let bytes = tarball(name);
+    let integrity = format!("sha512-{}", STANDARD.encode(Sha512::digest(&bytes)));
+    let shasum = hex::encode(sha1::Sha1::digest(&bytes));
+    Mock::given(path(format!("{registry}/@org/lib/-/@org/lib-1.0.0.tgz")))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(bytes))
+        .mount(&source)
+        .await;
+    Mock::given(path(format!("{registry}/@org%2flib")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "versions":{"1.0.0":{"dist":{"shasum":shasum}}}
+        })))
+        .mount(&source)
+        .await;
+    let suite = Suite {
+        origin: "https://unused.invalid",
+        pins: &[Pin {
+            name,
+            version: "1.0.0",
+            integrity: &integrity,
+        }],
+    };
+    let root = tempfile::tempdir().unwrap();
+    let context = BenchmarkContext::with_scratch(
+        peryx_test_support::peryx_binary(),
+        root.path().join("report.toml"),
+        root.path().into(),
+    );
+    let target = format!("gitlab={}{registry}/", source.uri());
+    let matches = suite
+        .configure(clap::Command::new(suite.name()))
+        .get_matches_from(["npm", "--hosted", &target]);
+    let http = peryx_bench_core::servers::http_client().unwrap();
+    suite
+        .run(BenchmarkRun {
+            context: &context,
+            rounds: 1,
+            only: "",
+            skip: &["load".into()],
+            http: &http,
+            matches: &matches,
+        })
+        .await
+        .unwrap();
+    let report = peryx_bench_core::report::load(context.report_path()).unwrap();
+    assert_eq!(report.tables.len(), 4);
+    for (part, count) in [("install", 1), ("parallel", 1), ("throughput", 2), ("endpoints", 2)] {
+        let table = &report.tables[&format!("hosted_{part}")];
+        assert_eq!(table.baseline, "gitlab");
+        assert_eq!(table.rows.len(), count);
+        for row in &table.rows {
+            assert!(!row.name.contains("cold"));
+            assert!(row.cells[0].value.unwrap() > 0.0);
+        }
+    }
+}
+
+#[tokio::test]
+async fn hosted_preflight_rejects_redirects_to_another_registry() {
+    let source = MockServer::start().await;
+    Mock::given(path(format!("/{}", CORPUS[0].tarball())))
+        .respond_with(ResponseTemplate::new(302).insert_header("Location", "https://example.invalid/"))
+        .expect(1)
+        .mount(&source)
+        .await;
+    let target = format!("peryx={}", source.uri());
+    let matches = BENCHMARK_SUITE
+        .configure(clap::Command::new("npm"))
+        .get_matches_from(["npm", "--hosted", &target]);
+    let root = tempfile::tempdir().unwrap();
+    let context = BenchmarkContext::with_scratch(
+        peryx_test_support::peryx_binary(),
+        root.path().join("report.toml"),
+        root.path().into(),
+    );
+    let http = peryx_bench_core::servers::http_client().unwrap();
+    let error = BENCHMARK_SUITE
+        .run(BenchmarkRun {
+            context: &context,
+            rounds: 1,
+            only: "",
+            skip: &[],
+            http: &http,
+            matches: &matches,
+        })
+        .await
+        .unwrap_err();
+    assert!(!context.report_path().exists());
+    assert!(error.to_string().contains("unexpected redirect"));
+}

@@ -47,6 +47,13 @@ pub(super) const CORPUS: &[Pin<'_>] = &[
 ];
 
 impl Pin<'_> {
+    pub fn download(&self, registry: &str) -> String {
+        if registry.contains("/api/v4/projects/") && registry.ends_with("/packages/npm") {
+            return format!("{registry}/{0}/-/{0}-{1}.tgz", self.name, self.version);
+        }
+        format!("{registry}/{}", self.tarball())
+    }
+
     pub fn tarball(&self) -> String {
         let file = self.name.rsplit('/').next().expect("package name");
         format!("{}/-/{file}-{}.tgz", self.name, self.version)
@@ -116,7 +123,7 @@ pub(super) fn project(path: &Path, registry: &str, pins: &[Pin<'_>]) -> anyhow::
     for pin in pins {
         project["dependencies"][pin.name] = pin.version.into();
         lock["packages"][format!("node_modules/{}", pin.name)] = json!({
-            "version":pin.version, "resolved":format!("{registry}/{}",pin.tarball()), "integrity":pin.integrity
+            "version":pin.version, "resolved":pin.download(registry), "integrity":pin.integrity
         });
     }
     lock["packages"][""] = project.clone();
