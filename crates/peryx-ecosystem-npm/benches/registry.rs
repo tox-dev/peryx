@@ -9,7 +9,7 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use criterion::{Criterion, criterion_group, criterion_main};
+use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use peryx_driver::AppState;
 use peryx_ecosystem_npm::{ECOSYSTEM, registration};
 use peryx_identity::{Action, Glob, Grant, IndexAcl, NamedToken};
@@ -109,6 +109,16 @@ fn bench_registry(criterion: &mut Criterion) {
         })
         .collect::<serde_json::Map<_, _>>();
     let package = json!({"name":"external","dist-tags":{"latest":"1.0.99"},"versions":versions});
+    let body = json!({"name":"@org/lib","dist-tags":{"latest":"1.0.0"},
+        "versions":{"1.0.0":{"name":"@org/lib","version":"1.0.0","dist":dist}},
+        "_attachments":{"lib-1.0.0.tgz":{"data":STANDARD.encode(&bytes),"length":bytes.len()}}})
+    .to_string();
+    let publish = || {
+        Request::put("/all/@org%2flib")
+            .header("authorization", "Bearer bench-token")
+            .body(Body::from(body.clone()))
+            .unwrap()
+    };
     runtime.block_on(async {
         Mock::given(path("/external"))
             .respond_with(ResponseTemplate::new(200).set_body_json(package))
@@ -121,15 +131,8 @@ fn bench_registry(criterion: &mut Criterion) {
             .mount(&server)
             .await;
         assert_eq!(get(&app, "/all/external/-/external-1.0.99.tgz").await, bytes.len());
-        let body = json!({"name":"@org/lib","dist-tags":{"latest":"1.0.0"},
-            "versions":{"1.0.0":{"name":"@org/lib","version":"1.0.0","dist":dist}},
-            "_attachments":{"lib-1.0.0.tgz":{"data":STANDARD.encode(&bytes),"length":bytes.len()}}});
-        let request = Request::put("/all/@org%2flib")
-            .header("authorization", "Bearer bench-token")
-            .body(Body::from(body.to_string()))
-            .unwrap();
         assert_eq!(
-            app.clone().oneshot(request).await.unwrap().status(),
+            app.clone().oneshot(publish()).await.unwrap().status(),
             StatusCode::CREATED
         );
     });
@@ -143,6 +146,19 @@ fn bench_registry(criterion: &mut Criterion) {
             bencher.to_async(&runtime).iter(|| get(&app, uri));
         });
     }
+    criterion.bench_function("npm_virtual_publish_64k", |bencher| {
+        bencher.iter_batched_ref(
+            || {
+                let dir = tempfile::tempdir().unwrap();
+                (registry(&dir, &server.uri()), dir, Some(publish()))
+            },
+            |(app, _, request)| {
+                let response = runtime.block_on(app.clone().oneshot(request.take().unwrap())).unwrap();
+                assert_eq!(response.status(), StatusCode::CREATED);
+            },
+            BatchSize::PerIteration,
+        );
+    });
     runtime.block_on(server.verify());
 }
 
