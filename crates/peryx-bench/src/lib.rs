@@ -46,6 +46,10 @@ struct Arguments {
     #[arg(long, value_name = "PATH")]
     report: Option<PathBuf>,
 
+    /// Write the host profile separately from the shared documentation profile.
+    #[arg(long, value_name = "PATH")]
+    machine_report: Option<PathBuf>,
+
     #[arg(long, value_name = "PATH")]
     scratch: Option<PathBuf>,
 
@@ -60,6 +64,7 @@ struct Cli {
     skip: Vec<String>,
     only: String,
     report: Option<PathBuf>,
+    machine_report: Option<PathBuf>,
     scratch: Option<PathBuf>,
     mode: Option<Mode>,
     matches: clap::ArgMatches,
@@ -245,6 +250,7 @@ where
         skip: arguments.skip,
         only: arguments.only,
         report: arguments.report,
+        machine_report: arguments.machine_report,
         scratch: arguments.scratch,
         mode: arguments.mode,
         matches,
@@ -287,7 +293,11 @@ impl Core {
     async fn run_suite(&self, context: &BenchmarkContext, cli: &Cli) -> anyhow::Result<()> {
         std::fs::create_dir_all(context.scratch())?;
         if !cli.skip.iter().any(|part| part == "machine") {
-            self.machine.publish(Some(context.scratch())).await?;
+            let mut machine = self.machine.clone();
+            if let Some(path) = &cli.machine_report {
+                machine.path.clone_from(path);
+            }
+            machine.publish(Some(context.scratch())).await?;
         }
         cli.suite
             .run(BenchmarkRun {
