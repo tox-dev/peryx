@@ -53,13 +53,16 @@ pub struct Attachment {
     data: String,
 }
 
-pub fn publication(name: &str, document: Publication) -> Option<(Package, Vec<u8>)> {
-    let Publication { attachments, package } = document;
+pub fn publication(name: &str, document: Publication) -> Option<(Package, Vec<u8>, Option<Value>)> {
+    let Publication {
+        attachments,
+        mut package,
+    } = document;
     let attachments = attachments?;
-    if !package.valid(name) || package.versions.len() != 1 || attachments.len() != 1 {
+    if !package.valid(name) || package.versions.len() != 1 {
         return None;
     }
-    let (version, manifest) = package.versions.first_key_value()?;
+    let (version, manifest) = package.versions.iter_mut().next()?;
     semver::Version::parse(version).ok()?;
     if package.tags.is_empty()
         || package
@@ -73,7 +76,22 @@ pub fn publication(name: &str, document: Publication) -> Option<(Package, Vec<u8
         .get(&format!("{name}-{version}.tgz"))
         .or_else(|| attachments.get(&format!("{}-{version}.tgz", basename(name))))?;
     let bytes = STANDARD.decode(&attachment.data).ok()?;
-    (bytes.len() == attachment.length && verified(&manifest["dist"], &bytes)).then_some((package, bytes))
+    if bytes.len() != attachment.length || !verified(&manifest["dist"], &bytes) {
+        return None;
+    }
+    manifest["dist"].as_object_mut()?.remove("attestations");
+    let provenance = match attachments.len() {
+        1 => None,
+        2 => {
+            let bundle = attachments.get(&format!("{name}-{version}.sigstore"))?;
+            let attestation = provenance(bundle, name, version, &bytes)?;
+            manifest["dist"]["attestations"] =
+                serde_json::json!({"provenance":{"predicateType":attestation["predicateType"]}});
+            Some(serde_json::json!({"attestations":[attestation]}))
+        }
+        _ => return None,
+    };
+    Some((package, bytes, provenance))
 }
 
 pub fn verified(dist: &Value, bytes: &[u8]) -> bool {
@@ -126,4 +144,25 @@ fn valid_component(value: &str) -> bool {
         && value
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"-._~+".contains(&b))
+}
+
+fn provenance(attachment: &Attachment, name: &str, version: &str, bytes: &[u8]) -> Option<Value> {
+    if attachment.data.len() > 1024 * 1024 || attachment.data.encode_utf16().count() != attachment.length {
+        return None;
+    }
+    let bundle: Value = serde_json::from_str(&attachment.data).ok()?;
+    let envelope = &bundle["dsseEnvelope"];
+    let payload = STANDARD.decode(envelope["payload"].as_str()?).ok()?;
+    let statement: Value = serde_json::from_slice(&payload).ok()?;
+    let subject = &statement["subject"][0];
+    let purl = format!("pkg:npm/{}@{version}", name.replace('@', "%40"));
+    if statement["subject"].as_array()?.len() != 1
+        || subject["name"] != purl
+        || subject["digest"]["sha512"] != hex::encode(Sha512::digest(bytes))
+        || envelope["signatures"].as_array()?.is_empty()
+    {
+        return None;
+    }
+    let predicate = statement["predicateType"].as_str()?;
+    Some(serde_json::json!({"predicateType":predicate,"bundle":bundle}))
 }

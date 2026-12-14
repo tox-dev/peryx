@@ -1175,13 +1175,12 @@ async fn audit_does_not_forward_private_or_pinned_dependencies() {
     let dir = tempfile::tempdir().unwrap();
     let upstream = MockServer::start().await;
     let mut settings = audit_settings(&dir, &upstream);
-    let peryx::config::IndexKind::Cached { routing, .. } = &mut settings.indexes[0].kind else {
-        unreachable!()
-    };
-    let mut other = routing.upstreams[0].clone();
-    "other".clone_into(&mut other.name);
-    routing.upstreams.push(other);
-    routing.pins.insert("pinned".into(), "other".into());
+    if let peryx::config::IndexKind::Cached { routing, .. } = &mut settings.indexes[0].kind {
+        let mut other = routing.upstreams[0].clone();
+        "other".clone_into(&mut other.name);
+        routing.upstreams.push(other);
+        routing.pins.insert("pinned".into(), "other".into());
+    }
     let router = build_router(&settings).unwrap();
     request(
         &router,
@@ -1300,4 +1299,59 @@ async fn audit_requires_a_named_source() {
         .ecosystem_settings
         .insert("audit_upstream".into(), true.into());
     assert!(format!("{:#}", build_router(&settings).unwrap_err()).contains("audit_upstream requires index/source"));
+}
+
+#[tokio::test]
+async fn provenance_binds_the_scoped_name_and_tarball() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut settings = config(&dir, "https://example.test", true);
+    settings.indexes[1].tokens[0]
+        .actions
+        .insert(peryx_identity::Action::Delete);
+    let router = build_router(&settings).unwrap();
+    let mut doc = publish("@org/pkg", "1.0.0");
+    let path = "/team/npm/@org%2fpkg";
+    let proof = "/team/npm/-/npm/v1/attestations/@org/pkg@1.0.0";
+    let mut statement = json!({"predicateType":"https://slsa.dev/provenance/v1","subject":[{"name":"pkg:npm/%40org/pkg@1.0.0","digest":{"sha512":"wrong"}}]});
+    let attachment = &mut doc["_attachments"]["@org/pkg-1.0.0.sigstore"];
+    *attachment = json!({"data":"invalid","length":0});
+    request(&router, "PUT", path, &doc.to_string(), StatusCode::BAD_REQUEST).await;
+    for status in [StatusCode::BAD_REQUEST, StatusCode::CREATED] {
+        let bundle =
+            json!({"dsseEnvelope":{"payload":STANDARD.encode(statement.to_string()),"signatures":[{"sig":"test"}]}});
+        let data = bundle.to_string();
+        doc["_attachments"]["@org/pkg-1.0.0.sigstore"] = json!({"data":data,"length":data.len()});
+        request(&router, "PUT", path, &doc.to_string(), status).await;
+        if status == StatusCode::CREATED {
+            let info = get_json(&router, path).await;
+            assert_eq!(
+                info["versions"]["1.0.0"]["dist"]["attestations"]["url"],
+                format!("http://registry.test{proof}")
+            );
+            assert_eq!(get_json(&router, proof).await["attestations"][0]["bundle"], bundle);
+        }
+        statement["subject"][0]["digest"]["sha512"] = json!(hex::encode(Sha512::digest(b"contents")));
+    }
+    doc["_attachments"]["unrelated"] = json!({"length":0,"data":""});
+    request(&router, "PUT", path, &doc.to_string(), StatusCode::BAD_REQUEST).await;
+    request(
+        &router,
+        "PUT",
+        path,
+        &publish("@org/pkg", "2.0.0").to_string(),
+        StatusCode::CREATED,
+    )
+    .await;
+    let mut update = get_json(&router, path).await;
+    let rev = update["_rev"].as_str().unwrap().to_owned();
+    update["versions"].as_object_mut().unwrap().remove("1.0.0");
+    request(
+        &router,
+        "PUT",
+        &format!("{path}/-rev/{rev}"),
+        &update.to_string(),
+        StatusCode::OK,
+    )
+    .await;
+    request(&router, "GET", proof, "", StatusCode::NOT_FOUND).await;
 }

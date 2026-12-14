@@ -125,7 +125,11 @@ async fn read(
     let tags = path
         .strip_prefix("-/package/")
         .and_then(|s| s.strip_suffix("/dist-tags"));
-    let (name, rest) = parse_path(tags.unwrap_or(&path)).ok_or(StatusCode::NOT_FOUND)?;
+    let attestation = path
+        .strip_prefix("-/npm/v1/attestations/")
+        .and_then(|s| s.rsplit_once('@'));
+    let target = attestation.map_or_else(|| tags.unwrap_or(&path), |(name, _)| name);
+    let (name, rest) = parse_path(target).ok_or(StatusCode::NOT_FOUND)?;
     let credential = credentials(headers);
     let composed = composed_indexes(&state.indexes, position);
     for &pos in &composed {
@@ -147,6 +151,13 @@ async fn read(
         let Some(mut record) = cache::load(state, index, &key, name).await? else {
             continue;
         };
+        if let Some((_, version)) = attestation {
+            return record
+                .attestations
+                .remove(version)
+                .map(|data| Json(data).into_response())
+                .ok_or(StatusCode::NOT_FOUND);
+        }
         if tags.is_some() && rest.is_empty() {
             return Ok(Json(record.package.tags).into_response());
         }
@@ -170,6 +181,10 @@ async fn read(
             root.insert(4, 's');
         }
         record.package.rewrite(&root);
+        for version in record.attestations.keys() {
+            record.package.versions.get_mut(version).expect("attested version")["dist"]["attestations"]["url"] =
+                format!("{root}/-/npm/v1/attestations/{name}@{version}").into();
+        }
         if rest.is_empty() {
             return Ok(Json(record.package).into_response());
         }
@@ -339,7 +354,7 @@ async fn publish(
     if document.attachments.is_none() {
         return deprecate(state, &key, name, document.package).await;
     }
-    let (package, bytes) = publication(name, document).ok_or(StatusCode::BAD_REQUEST)?;
+    let (package, bytes, provenance) = publication(name, document).ok_or(StatusCode::BAD_REQUEST)?;
     let limit = [index, hosted]
         .iter()
         .filter_map(|target| target.policy.max_artifact_size())
@@ -357,6 +372,9 @@ async fn publish(
         record.package.name = package.name;
         record.package.fields.extend(package.fields);
         record.package.versions.insert(version.clone(), manifest);
+        if let Some(bundle) = provenance {
+            record.attestations.insert(version.clone(), bundle);
+        }
         record.package.tags.extend(package.tags);
         record.package.revise();
         record

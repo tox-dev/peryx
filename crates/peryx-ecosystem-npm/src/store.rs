@@ -23,6 +23,8 @@ pub struct Record {
     pub source: String,
     pub fetched: i64,
     pub blobs: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub attestations: BTreeMap<String, serde_json::Value>,
 }
 
 pub fn key(index: &Index, name: &str) -> String {
@@ -196,6 +198,7 @@ impl Record {
                 return Err(StatusCode::BAD_REQUEST);
             }
             self.package.versions.retain(|v, _| update.versions.contains_key(v));
+            self.attestations.retain(|v, _| update.versions.contains_key(v));
             self.blobs = removed.extract_if(.., |v, _| update.versions.contains_key(v)).collect();
             let tags = &mut self.package.tags;
             let latest_removed = tags.get("latest").is_some_and(|v| removed.contains_key(v));

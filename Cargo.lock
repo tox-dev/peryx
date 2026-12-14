@@ -5260,6 +5260,7 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "flate2",
+ "hex",
  "peryx",
  "peryx-core",
  "peryx-driver",

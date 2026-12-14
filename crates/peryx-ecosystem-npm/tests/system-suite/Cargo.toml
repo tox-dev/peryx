@@ -15,6 +15,7 @@ async-trait.workspace = true
 axum.workspace = true
 base64.workspace = true
 flate2.workspace = true
+hex.workspace = true
 peryx-core.workspace = true
 peryx-driver.workspace = true
 peryx-ha.workspace = true
