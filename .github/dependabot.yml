@@ -104,6 +104,23 @@ updates:
           - "*"
     cooldown:
       default-days: 7
+  - package-ecosystem: npm
+    directory: "/crates/peryx-ecosystem-npm/tests/frontend"
+    ignore:
+      - dependency-name: "@playwright/test"
+      - dependency-name: "puppeteer-core"
+    schedule:
+      interval: weekly
+      day: tuesday
+    labels:
+      - dependencies
+      - skip news
+    groups:
+      npm:
+        patterns:
+          - "*"
+    cooldown:
+      default-days: 7
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
