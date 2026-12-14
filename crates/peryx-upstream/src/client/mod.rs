@@ -602,6 +602,16 @@ impl UpstreamClient {
     /// [`UpstreamError::Credential`] when refresh fails, or [`UpstreamError::Http`] when the request
     /// fails or answers a non-success status.
     pub async fn fetch_bytes_limited(&self, url: &str, limit: usize) -> Result<Bytes, UpstreamError> {
+        Ok(self.fetch_limited_with_headers(url, limit).await?.0)
+    }
+
+    /// # Errors
+    /// Returns the same errors as [`Self::fetch_bytes_limited`].
+    pub async fn fetch_limited_with_headers(
+        &self,
+        url: &str,
+        limit: usize,
+    ) -> Result<(Bytes, HeaderMap), UpstreamError> {
         let url = Url::parse(url)?;
         self.guard.check_url(&url)?;
         let deadline = bounded_read_deadline();
@@ -613,7 +623,7 @@ impl UpstreamClient {
         url: &Url,
         limit: usize,
         deadline: tokio::time::Instant,
-    ) -> Result<Bytes, UpstreamError> {
+    ) -> Result<(Bytes, HeaderMap), UpstreamError> {
         use futures_util::TryStreamExt as _;
 
         let mut retries = 0..MAX_RETRIES;
@@ -640,6 +650,7 @@ impl UpstreamClient {
                     .and_then(|length| usize::try_from(length).ok())
                     .unwrap_or_default(),
             );
+            let headers = response.headers().clone();
             let mut stream = response.bytes_stream();
             loop {
                 match stream.try_next().await {
@@ -647,7 +658,7 @@ impl UpstreamClient {
                         return Err(UpstreamError::ResponseTooLarge { limit });
                     }
                     Ok(Some(chunk)) => bytes.extend_from_slice(&chunk),
-                    Ok(None) => return Ok(bytes.freeze()),
+                    Ok(None) => return Ok((bytes.freeze(), headers)),
                     Err(err) => match (should_retry_error(&err), retries.next()) {
                         (true, Some(attempt)) => {
                             sleep_before_retry_str(url.as_str(), attempt, &err).await;

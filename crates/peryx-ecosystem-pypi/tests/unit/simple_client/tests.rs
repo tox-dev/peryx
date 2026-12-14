@@ -5,7 +5,7 @@ use bytes::Bytes;
 use futures_util::{Stream, StreamExt as _, stream};
 use peryx_upstream::UpstreamError;
 
-use super::{MAX_SIMPLE_PAGE_BYTES, delta_seconds, read_capped};
+use super::{MAX_SIMPLE_PAGE_BYTES, read_capped};
 
 fn body(sizes: Vec<usize>) -> impl Stream<Item = Result<Bytes, reqwest::Error>> {
     stream::iter(sizes.into_iter().map(|size| Ok(Bytes::from(vec![b'a'; size]))))
@@ -40,8 +40,11 @@ async fn test_read_capped_accepts_a_body_exactly_at_the_limit() {
 /// value as malformed.
 #[test]
 fn test_delta_seconds_rejects_the_byte_immediately_past_nine() {
-    assert_eq!(delta_seconds("60"), Some(60));
-    assert_eq!(delta_seconds("6:"), None);
+    let mut headers = reqwest::header::HeaderMap::new();
+    headers.insert("cache-control", "max-age=60".parse().unwrap());
+    assert_eq!(super::response_cache_policy(&headers).fresh_secs, Some(60));
+    headers.insert("cache-control", "max-age=6:".parse().unwrap());
+    assert_eq!(super::response_cache_policy(&headers).fresh_secs, Some(0));
 }
 
 #[tokio::test]

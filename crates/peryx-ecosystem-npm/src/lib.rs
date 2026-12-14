@@ -129,7 +129,9 @@ impl EcosystemRuntime for Npm {
             );
         }
         context.register_service(Arc::new(targets));
-        context.register_protocol(self.driver(), Arc::new(Self));
+        let catalog = Arc::new(search::Catalog::new(context.upstream_routes()));
+        context.register_service(catalog.clone());
+        context.register_protocol(self.driver(), catalog);
         context.register_lexicon(
             ECOSYSTEM,
             &Lexicon {

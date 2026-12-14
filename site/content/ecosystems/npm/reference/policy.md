@@ -29,3 +29,10 @@ the virtual index. Restrict that route or apply the same protection there. See
 The `write_target` selects a hosted index. A publisher needs permission for the package on the write path. A token with
 `resources = ["@team/*"]` and `actions = ["write"]` limits publishing to that scope. Anonymous reads remain possible
 unless you restrict them. To remove versions, see [manage releases](@/ecosystems/npm/guides/publish.md).
+
+## Package quotas
+
+`max_resource_size_bytes` counts the decoded tarball sizes of all releases in a hosted package. Publishing directly to
+the hosted route counts toward the total checked by a virtual route. If both routes set quotas, peryx combines the lower
+limits. Audit mode admits an over-limit publish only when every layer with a quota sets `quota_audit = true`. An
+enforced quota returns HTTP `507`.

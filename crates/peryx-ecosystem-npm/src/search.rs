@@ -1,5 +1,5 @@
-use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::{Arc, Mutex};
 
 use axum::Json;
 use axum::http::{StatusCode, Uri};
@@ -14,6 +14,7 @@ use peryx_search::{
     ContentSource, IndexerCtx, ResourceUpdate, SearchDocument, SearchDocumentProvider, SearchError, document_key,
 };
 use peryx_storage::meta::DigestRevocationState;
+use peryx_upstream::UpstreamRouter;
 use serde_json::{Value, json};
 
 use crate::store::{Record, key};
@@ -35,81 +36,238 @@ struct Hit {
     package: Value,
 }
 
-fn lookup(ctx: &IndexerCtx<'_>, position: usize, name: &str) -> Result<Option<Hit>, SearchError> {
-    let composed = composed_indexes(ctx.indexes, position);
-    let index = ctx.index_at(position);
-    for leaf in leaf_order(ctx.indexes, &[position]) {
-        let source = ctx.index_at(leaf);
-        let cached = matches!(source.kind, IndexKind::Cached { .. });
-        for &pos in &composed {
-            let policy = &ctx.index_at(pos).policy;
-            if policy.check_resource(PolicyAction::Serve, name).is_err()
-                || cached && policy.check_resource(PolicyAction::Cached, name).is_err()
+const MAX_MISSING: usize = 4096;
+
+pub struct Catalog {
+    missing: Mutex<BTreeSet<(String, String)>>,
+    routes: HashMap<String, UpstreamRouter>,
+    records: moka::sync::Cache<String, Arc<Record>>,
+    generation: Mutex<u64>,
+}
+
+impl Catalog {
+    pub fn new(routes: &HashMap<String, UpstreamRouter>) -> Self {
+        Self {
+            missing: Mutex::default(),
+            routes: routes.clone(),
+            generation: Mutex::new(0),
+            records: moka::sync::Cache::builder()
+                .max_capacity(32 * 1024 * 1024)
+                .weigher(|_: &String, record: &Arc<Record>| {
+                    u32::try_from(
+                        serde_json::to_vec(record.as_ref())
+                            .expect("serializable npm record")
+                            .len(),
+                    )
+                    .unwrap_or(u32::MAX)
+                })
+                .build(),
+        }
+    }
+
+    fn load(&self, ctx: &IndexerCtx<'_>, key: &str) -> Result<Option<Arc<Record>>, SearchError> {
+        if let Some(record) = self.records.get(key) {
+            return Ok(Some(record));
+        }
+        let generation = *self.generation.lock().expect("catalog generation");
+        let Some(raw) = ctx.meta.get_driver_value(key)? else {
+            return Ok(None);
+        };
+        let mut record: Record = serde_json::from_slice(&raw)?;
+        record.package.fields.clear();
+        record.attestations.clear();
+        let package = &mut record.package;
+        package.tags.retain(|tag, _| tag == "latest");
+        let latest = package.tags.get("latest");
+        package.time.retain(|version, _| Some(version) == latest);
+        package.versions.retain(|version, _| Some(version) == latest);
+        for fields in package.versions.values_mut().filter_map(Value::as_object_mut) {
+            fields.retain(|key, _| {
+                matches!(
+                    key.as_str(),
+                    "description" | "keywords" | "license" | "author" | "deprecated" | "maintainers"
+                )
+            });
+        }
+        let record = Arc::new(record);
+        // A concurrent write may have invalidated this row while we parsed it.
+        let current = self.generation.lock().expect("catalog generation");
+        if *current == generation {
+            self.records.insert(key.to_owned(), record.clone());
+        }
+        drop(current);
+        Ok(Some(record))
+    }
+
+    fn lookup(
+        &self,
+        ctx: &IndexerCtx<'_>,
+        position: usize,
+        name: &str,
+        include_placement: bool,
+    ) -> Result<Option<Hit>, SearchError> {
+        let composed = composed_indexes(ctx.indexes, position);
+        let index = ctx.index_at(position);
+        for leaf in leaf_order(ctx.indexes, &[position]) {
+            let source = ctx.index_at(leaf);
+            let cached = matches!(source.kind, IndexKind::Cached { .. });
+            for &pos in &composed {
+                let policy = &ctx.index_at(pos).policy;
+                if policy.check_resource(PolicyAction::Serve, name).is_err()
+                    || cached && policy.check_resource(PolicyAction::Cached, name).is_err()
+                {
+                    return Ok(None);
+                }
+            }
+            let Some(record) = self.load(ctx, &key(source, name))? else {
+                continue;
+            };
+            if cached
+                && !self.routes.get(&source.name).is_some_and(|router| {
+                    router
+                        .candidates(name)
+                        .any(|candidate| candidate.name() == record.source)
+                })
+            {
+                continue;
+            }
+            let Some(version) = record.package.tags.get("latest") else {
+                return Ok(None);
+            };
+            let Some(manifest) = record.package.versions.get(version) else {
+                return Ok(None);
+            };
+            if let Some(digest) = record.blobs.get(version)
+                && revoked(ctx, digest)?
             {
                 return Ok(None);
             }
-        }
-        let Some(raw) = ctx.meta.get_driver_value(&key(source, name))? else {
-            continue;
-        };
-        let record: Record = serde_json::from_slice(&raw)?;
-        let Some(version) = record.package.tags.get("latest") else {
-            return Ok(None);
-        };
-        let Some(manifest) = record.package.versions.get(version) else {
-            return Ok(None);
-        };
-        let digest = record.blobs.get(version);
-        if let Some(artifact) = digest.and_then(|d| ArtifactDigest::from_sha256(d).ok())
-            && ctx
-                .meta
-                .digest_revocation(&artifact)?
-                .is_some_and(|r| matches!(r.state, DigestRevocationState::Active))
-        {
-            return Ok(None);
-        }
-        let summary = manifest["description"].as_str().map(str::to_owned);
-        let mut maintainers = Vec::new();
-        if let Some(people) = manifest["maintainers"].as_array() {
-            for person in people {
-                if let Some(username) = person["username"].as_str().or_else(|| person["name"].as_str()) {
-                    maintainers.push(json!({"username":username}));
+            let available_locally = include_placement && available_locally(self, ctx, &record, &composed)?;
+            let summary = manifest["description"].as_str().map(str::to_owned);
+            let mut maintainers = Vec::new();
+            if let Some(people) = manifest["maintainers"].as_array() {
+                for person in people {
+                    if let Some(username) = person["username"].as_str().or_else(|| person["name"].as_str()) {
+                        maintainers.push(json!({"username":username}));
+                    }
                 }
             }
-        }
-        let mut package = json!({"name":name,"version":version,"maintainers":maintainers});
-        if let Some(date) = record.package.time.get(version).and_then(Value::as_str) {
-            package["date"] = date.into();
-        }
-        for field in ["description", "keywords", "license", "author", "deprecated"] {
-            if let Some(value) = manifest.get(field) {
-                package[field] = value.clone();
+            let mut package = json!({"name":name,"version":version,"maintainers":maintainers});
+            if let Some(date) = record.package.time.get(version).and_then(Value::as_str) {
+                package["date"] = date.into();
             }
-        }
-        return Ok(Some(Hit {
-            document: SearchDocument {
-                display_label: name.into(),
-                resource_key: name.into(),
-                route: index.route.clone(),
-                index: index.name.clone(),
-                ecosystem: ECOSYSTEM.as_str().into(),
-                source: if cached {
-                    ContentSource::Cached
-                } else {
-                    ContentSource::Uploaded
+            for field in ["description", "keywords", "license", "author", "deprecated"] {
+                if let Some(value) = manifest.get(field) {
+                    package[field] = value.clone();
+                }
+            }
+            return Ok(Some(Hit {
+                document: SearchDocument {
+                    display_label: name.into(),
+                    resource_key: name.into(),
+                    route: index.route.clone(),
+                    index: index.name.clone(),
+                    ecosystem: ECOSYSTEM.as_str().into(),
+                    source: if cached {
+                        ContentSource::Cached
+                    } else {
+                        ContentSource::Uploaded
+                    },
+                    available_locally,
+                    text: format!(
+                        "{name} {} {}",
+                        summary.as_deref().unwrap_or_default(),
+                        manifest
+                            .get("keywords")
+                            .filter(|value| !value.is_null())
+                            .map(ToString::to_string)
+                            .unwrap_or_default()
+                    ),
+                    summary,
                 },
-                available_locally: digest.is_some(),
-                text: format!(
-                    "{name} {} {}",
-                    summary.as_deref().unwrap_or_default(),
-                    manifest["keywords"]
-                ),
-                summary,
-            },
-            package,
-        }));
+                package,
+            }));
+        }
+        Ok(None)
     }
-    Ok(None)
+}
+
+fn available_locally(
+    catalog: &Catalog,
+    ctx: &IndexerCtx<'_>,
+    record: &Record,
+    composed: &[usize],
+) -> Result<bool, SearchError> {
+    let limit = composed
+        .iter()
+        .filter_map(|&position| ctx.index_at(position).policy.max_artifact_size())
+        .min();
+    for (version, digest) in &record.blobs {
+        if let Some(maximum) = limit
+            && record.sizes.get(version).is_none_or(|size| *size > maximum)
+        {
+            continue;
+        }
+        // A refill must see the miss even when it races the placement read.
+        let mut missing = catalog.missing.lock().expect("missing npm digests");
+        let local = ctx
+            .meta
+            .get_artifact_placement(digest)?
+            .is_some_and(|placement| placement.availability.is_local());
+        if !local && missing.len() < MAX_MISSING {
+            missing.insert((digest.clone(), record.package.name.clone()));
+        }
+        drop(missing);
+        if local && !revoked(ctx, digest)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+pub fn placed(state: &ServingState, digest: &str) {
+    let mut missing = catalog(state).missing.lock().expect("missing npm digests");
+    if missing.len() == MAX_MISSING {
+        state.bump_search_epoch();
+        missing.clear();
+        return;
+    }
+    // The journal page that restores a digest may name only one of its packages.
+    let restored = missing
+        .range((digest.to_owned(), String::new())..)
+        .take_while(|(hex, _)| hex == digest)
+        .cloned()
+        .collect::<Vec<_>>();
+    for pair in restored {
+        state.invalidate_search_resource(&pair.1);
+        missing.remove(&pair);
+    }
+}
+
+fn revoked(ctx: &IndexerCtx<'_>, digest: &str) -> Result<bool, SearchError> {
+    let artifact =
+        ArtifactDigest::from_sha256(digest).map_err(|_| SearchError::Indexer("invalid npm digest".into()))?;
+    Ok(ctx
+        .meta
+        .digest_revocation(&artifact)?
+        .is_some_and(|row| row.state == DigestRevocationState::Active))
+}
+
+pub fn invalidate(state: &ServingState, resource: Option<(&str, &str)>) {
+    let catalog = catalog(state);
+    let mut generation = catalog.generation.lock().expect("catalog generation");
+    *generation = generation.wrapping_add(1);
+    if let Some((key, name)) = resource {
+        catalog.records.invalidate(key);
+        drop(generation);
+        state.invalidate_search_resource(name);
+    } else {
+        catalog.records.invalidate_all();
+    }
+}
+
+fn catalog(state: &ServingState) -> &Catalog {
+    state.plugin_service::<Catalog>().expect("installed npm catalog")
 }
 
 fn searchable(ctx: &IndexerCtx<'_>, position: usize) -> bool {
@@ -120,13 +278,13 @@ fn searchable(ctx: &IndexerCtx<'_>, position: usize) -> bool {
             .all(|&pos| ctx.index_at(pos).acl.anonymous_read)
 }
 
-impl SearchDocumentProvider for Npm {
+impl SearchDocumentProvider for Catalog {
     fn documents(&self, ctx: &IndexerCtx<'_>) -> Result<Vec<SearchDocument>, SearchError> {
         let mut documents = Vec::new();
         for pos in 0..ctx.indexes.len() {
             if searchable(ctx, pos) {
                 for name in names(ctx, pos)? {
-                    if let Some(hit) = lookup(ctx, pos, &name)? {
+                    if let Some(hit) = self.lookup(ctx, pos, &name, true)? {
                         documents.push(hit.document);
                     }
                 }
@@ -140,7 +298,7 @@ impl SearchDocumentProvider for Npm {
         for (pos, index) in ctx.indexes.iter().enumerate() {
             if searchable(ctx, pos) {
                 update.keys.push(document_key(&index.route, name));
-                if let Some(hit) = lookup(ctx, pos, name)? {
+                if let Some(hit) = self.lookup(ctx, pos, name, true)? {
                     update.documents.push(hit.document);
                 }
             }
@@ -177,7 +335,7 @@ pub async fn search(
             }) {
                 continue;
             }
-            let Some(hit) = lookup(&ctx, position, &name)? else {
+            let Some(hit) = catalog(&state).lookup(&ctx, position, &name, false)? else {
                 continue;
             };
             let text = hit.document.text.to_lowercase();
@@ -198,56 +356,64 @@ pub async fn search(
 #[async_trait::async_trait]
 impl BrowseDriver for Npm {
     async fn browse(&self, request: BrowseRequest<'_>) -> Result<Option<BrowsePage>, BrowseError> {
-        let ctx = request.state.indexer_ctx();
-        let index = ctx.index_at(request.position);
-        let mut rows = Vec::new();
-        let browse_error = |error: SearchError| BrowseError::Internal(error.to_string());
-        for name in names(&ctx, request.position).map_err(browse_error)? {
-            if request
-                .access
-                .authorize_read(
-                    &request.state,
-                    request.position,
-                    peryx_identity::ResourceMatch::Pattern(&name),
-                )
-                .is_err()
-            {
-                continue;
+        let access = request.access.clone();
+        let state = request.state;
+        let position = request.position;
+        tokio::task::spawn_blocking(move || {
+            let ctx = state.indexer_ctx();
+            let index = ctx.index_at(position);
+            let mut rows = Vec::new();
+            for name in names(&ctx, position).map_err(browse_error)? {
+                if access
+                    .authorize_read(&state, position, peryx_identity::ResourceMatch::Pattern(&name))
+                    .is_err()
+                {
+                    continue;
+                }
+                let Some(hit) = catalog(&state)
+                    .lookup(&ctx, position, &name, false)
+                    .map_err(browse_error)?
+                else {
+                    continue;
+                };
+                let mut href = Self.client_endpoint(&index.route);
+                peryx_core::url_encoding::push_component(&mut href, &name);
+                rows.push(BrowseRow {
+                    cells: vec![
+                        BrowseCell {
+                            text: name,
+                            href: Some(href),
+                            code: true,
+                        },
+                        BrowseCell {
+                            text: hit.package["version"].as_str().expect("latest tag").to_owned(),
+                            code: true,
+                            href: None,
+                        },
+                        BrowseCell {
+                            text: hit.document.summary.unwrap_or_default(),
+                            ..BrowseCell::default()
+                        },
+                    ],
+                    ..BrowseRow::default()
+                });
             }
-            let Some(hit) = lookup(&ctx, request.position, &name).map_err(browse_error)? else {
-                continue;
-            };
-            let mut href = self.client_endpoint(&index.route);
-            peryx_core::url_encoding::push_component(&mut href, &name);
-            rows.push(BrowseRow {
-                cells: vec![
-                    BrowseCell {
-                        text: name,
-                        href: Some(href),
-                        code: true,
-                    },
-                    BrowseCell {
-                        text: hit.package["version"].as_str().expect("latest tag").to_owned(),
-                        code: true,
-                        href: None,
-                    },
-                    BrowseCell {
-                        text: hit.document.summary.unwrap_or_default(),
-                        ..BrowseCell::default()
-                    },
-                ],
-                ..BrowseRow::default()
-            });
-        }
-        Ok(Some(BrowsePage {
-            title: index.name.clone(),
-            sections: vec![BrowseSection::Table {
-                heading: "Packages".into(),
-                columns: vec!["Package".into(), "Latest".into(), "Description".into()],
-                rows,
-                empty: "No packages with a latest tag.".into(),
-            }],
-            ..BrowsePage::default()
-        }))
+            Ok(Some(BrowsePage {
+                title: index.name.clone(),
+                sections: vec![BrowseSection::Table {
+                    heading: "Packages".into(),
+                    columns: vec!["Package".into(), "Latest".into(), "Description".into()],
+                    rows,
+                    empty: "No packages with a latest tag.".into(),
+                }],
+                ..BrowsePage::default()
+            }))
+        })
+        .await
+        .map_err(browse_error)?
     }
+}
+
+fn browse_error(error: impl std::fmt::Display) -> BrowseError {
+    BrowseError::Internal(error.to_string())
 }

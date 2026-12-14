@@ -15,10 +15,12 @@ use peryx_search::{SearchAccess, SearchAccessPattern};
 
 use crate::{Index, ServingState};
 
+#[derive(Clone)]
 pub struct ReadAccess {
     credential: Credential,
 }
 
+#[derive(Clone)]
 enum Credential {
     Acl {
         credentials: Option<BasicCredentials>,

@@ -12,6 +12,7 @@ use peryx_driver::discovery::BaseUrl;
 use peryx_driver::rate_limit::RouteClass;
 use peryx_driver::serving::IndexedProtocolDriver;
 use peryx_driver::{Index, IndexKind, ServingState};
+use peryx_ha::ArtifactSource;
 use peryx_identity::{Action, BasicCredentials, Denial, ResourceMatch, authorize, parse_basic, strip_auth_scheme};
 use peryx_index::serving::flight_gate;
 use peryx_index::{composed_indexes, leaf_order};
@@ -26,7 +27,12 @@ use crate::store::{Record, check_digest, key};
 #[async_trait]
 impl IndexedProtocolDriver for Npm {
     fn classify_route(&self, path: &str) -> RouteClass {
-        if path.contains("/-/") {
+        if percent_decode_str(path)
+            .decode_utf8_lossy()
+            .trim_end_matches('/')
+            .rsplit_once("/-/")
+            .is_some_and(|(_, file)| file.strip_suffix(".tgz").is_some() && !file.contains('/'))
+        {
             RouteClass::Artifact
         } else {
             RouteClass::Metadata
@@ -168,12 +174,23 @@ async fn read(
                 .and_then(|s| s.strip_suffix(".tgz"))
                 .filter(|v| record.package.versions.contains_key(*v))
                 .ok_or(StatusCode::NOT_FOUND)?;
-            let digest = if let Some(hex) = record.blobs.get(version) {
-                Digest::from_hex(hex).ok_or(StatusCode::INTERNAL_SERVER_ERROR)?
-            } else {
-                cache::download(state, index, &mut record, version, &key).await?
-            };
-            return tarball(state, &digest, &composed, name, head).await;
+            if let Some(hex) = record.blobs.get(version) {
+                let digest = Digest::from_hex(hex).ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
+                let source = if matches!(index.kind, IndexKind::Cached { .. }) {
+                    ArtifactSource::Proxy
+                } else {
+                    ArtifactSource::Hosted
+                };
+                match tarball(state, &digest, source, &composed, name, head).await {
+                    Err(StatusCode::NOT_FOUND) if source.has_upstream() => {}
+                    response => return response,
+                }
+            }
+            let bytes = cache::download(state, index, &mut record, version, &key, &composed).await?;
+            return Ok(download_response(
+                bytes.len() as u64,
+                if head { Body::empty() } else { Body::from(bytes) },
+            ));
         }
         let base = BaseUrl::from_request(headers, uri, false).ok_or(StatusCode::BAD_REQUEST)?;
         let mut root = base.join(&format!("/{}", state.index_at(position).route));
@@ -202,23 +219,28 @@ async fn read(
 async fn tarball(
     state: &ServingState,
     digest: &Digest,
+    source: ArtifactSource,
     composed: &[usize],
     name: &str,
     head: bool,
 ) -> Result<Response, StatusCode> {
     check_digest(state, digest)?;
-    let meta = match state
+    let meta = if let Some(meta) = state
         .blobs
         .head(digest)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
     {
-        Some(meta) => meta,
-        None => state
+        meta
+    } else {
+        let meta = state
             .ensure_blob_local(digest)
             .await
             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-            .ok_or(StatusCode::NOT_FOUND)?,
+            .ok_or(StatusCode::NOT_FOUND)?;
+        state.meta.record_committed_placement(digest.as_str(), source);
+        crate::search::placed(state, digest.as_str());
+        meta
     };
     for &position in composed {
         state
@@ -238,14 +260,18 @@ async fn tarball(
                 .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
         )
     };
-    Ok((
+    Ok(download_response(meta.bytes, body))
+}
+
+fn download_response(size: u64, body: Body) -> Response {
+    (
         [
             (header::CONTENT_TYPE, "application/octet-stream".to_owned()),
-            (header::CONTENT_LENGTH, meta.bytes.to_string()),
+            (header::CONTENT_LENGTH, size.to_string()),
         ],
         body,
     )
-        .into_response())
+        .into_response()
 }
 
 async fn write(state: &ServingState, request: Request) -> Result<Response, StatusCode> {

@@ -18,11 +18,14 @@ pub async fn load(state: &ServingState, index: &Index, key: &str, name: &str) ->
         .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
     let now = (state.clock)();
     stored = stored.filter(|record| router.candidates(name).any(|source| source.name() == record.source));
+    let ttl = stored
+        .as_ref()
+        .and_then(|record| record.fresh_secs)
+        .unwrap_or(state.ttl_secs)
+        .min(state.ttl_secs);
     if index.proxy_client().is_none()
         || state.read_only
-        || stored
-            .as_ref()
-            .is_some_and(|r| now.saturating_sub(r.fetched) < state.ttl_secs)
+        || stored.as_ref().is_some_and(|r| now.saturating_sub(r.fetched) < ttl)
     {
         return Ok(stored);
     }
@@ -38,14 +41,21 @@ pub async fn load(state: &ServingState, index: &Index, key: &str, name: &str) ->
             client.base_url().trim_end_matches('/'),
             name.replace('/', "%2f")
         );
-        let bytes = match client.fetch_bytes_limited(&url, 32 * 1024 * 1024).await {
+        let (bytes, headers) = match client.fetch_limited_with_headers(&url, 32 * 1024 * 1024).await {
             Ok(bytes) => bytes,
-            Err(err) if err.status() == Some(404) => continue,
+            Err(err) if err.status() == Some(404) => {
+                if stored.as_ref().is_some_and(|record| record.source == source.name()) {
+                    evict(state, key, name)?;
+                    stored = None;
+                }
+                continue;
+            }
             Err(err) => {
                 source.mark_unhealthy();
                 if err.status().is_none_or(|status| status >= 500)
                     && let Some(record) = stored.filter(|r| {
-                        peryx_index::serving::within_stale_bound(now, state.max_stale_secs, r.fetched, state.ttl_secs)
+                        !r.must_revalidate
+                            && peryx_index::serving::within_stale_bound(now, state.max_stale_secs, r.fetched, ttl)
                     })
                 {
                     return Ok(Some(record));
@@ -66,13 +76,31 @@ pub async fn load(state: &ServingState, index: &Index, key: &str, name: &str) ->
                 .get(version)
                 .is_some_and(|new| new["dist"] == record.package.versions[version]["dist"])
         });
+        record.sizes.retain(|version, _| record.blobs.contains_key(version));
         record.package = package;
         source.name().clone_into(&mut record.source);
         record.fetched = now;
-        record.save(state, key)?;
+        let policy = peryx_upstream::response_cache_policy(&headers);
+        record.fresh_secs = policy.fresh_secs;
+        record.must_revalidate = policy.must_revalidate.unwrap_or(false);
+        if policy.storable {
+            record.save(state, key)?;
+        } else {
+            evict(state, key, name)?;
+            record.transient = true;
+        }
         return Ok(Some(record));
     }
     Ok(None)
+}
+
+fn evict(state: &ServingState, key: &str, name: &str) -> Result<(), StatusCode> {
+    state
+        .meta
+        .delete_driver_value(key)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    crate::search::invalidate(state, Some((key, name)));
+    Ok(())
 }
 
 pub async fn download(
@@ -81,7 +109,8 @@ pub async fn download(
     record: &mut Record,
     version: &str,
     key: &str,
-) -> Result<peryx_core::Digest, StatusCode> {
+    composed: &[usize],
+) -> Result<axum::body::Bytes, StatusCode> {
     if state.read_only || index.proxy_client().is_none() {
         return Err(StatusCode::NOT_FOUND);
     }
@@ -101,18 +130,25 @@ pub async fn download(
         .acquire(&index.name)
         .await
         .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
-    let bytes = client
-        .fetch_bytes_limited(url.as_str(), MAX_TARBALL)
+    let (bytes, headers) = client
+        .fetch_limited_with_headers(url.as_str(), MAX_TARBALL)
         .await
         .map_err(|_| StatusCode::BAD_GATEWAY)?;
     if !verified(dist, &bytes) {
         return Err(StatusCode::BAD_GATEWAY);
     }
-    index
-        .policy
-        .check_size(PolicyAction::Cached, name, bytes.len() as u64)
-        .map_err(|_| StatusCode::FORBIDDEN)?;
-    let digest = record.add(state, version, &bytes).await?;
-    record.save(state, key)?;
-    Ok(digest)
+    for &position in composed {
+        state
+            .index_at(position)
+            .policy
+            .check_size(PolicyAction::Cached, name, bytes.len() as u64)
+            .map_err(|_| StatusCode::FORBIDDEN)?;
+    }
+    if record.transient || !peryx_upstream::response_cache_policy(&headers).storable {
+        crate::store::check_digest(state, &peryx_core::Digest::of(&bytes))?;
+    } else {
+        record.add(state, version, &bytes).await?;
+        record.save(state, key)?;
+    }
+    Ok(bytes)
 }

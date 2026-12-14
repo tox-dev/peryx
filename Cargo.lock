@@ -4907,6 +4907,7 @@ dependencies = [
  "codspeed-criterion-compat",
  "flate2",
  "hex",
+ "moka",
  "percent-encoding",
  "peryx-core",
  "peryx-driver",

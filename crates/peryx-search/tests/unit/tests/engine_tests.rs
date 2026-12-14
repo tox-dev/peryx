@@ -894,11 +894,17 @@ struct GatedDocs {
     entered: Arc<Barrier>,
     release: Arc<Barrier>,
     gated: AtomicBool,
+    gate_snapshot: AtomicBool,
 }
 
 impl SearchDocumentProvider for GatedDocs {
     fn documents(&self, _ctx: &IndexerCtx<'_>) -> Result<Vec<SearchDocument>, SearchError> {
-        Ok(vec![artifact_doc("pkg", &self.text.lock().unwrap())])
+        let snapshot = artifact_doc("pkg", &self.text.lock().unwrap());
+        if self.gate_snapshot.swap(false, Ordering::Relaxed) {
+            self.entered.wait();
+            self.release.wait();
+        }
+        Ok(vec![snapshot])
     }
 
     fn resource_update(&self, _ctx: &IndexerCtx<'_>, name: &str) -> Result<ResourceUpdate, SearchError> {
@@ -918,6 +924,40 @@ impl SearchDocumentProvider for GatedDocs {
 }
 
 #[test]
+fn test_rebuild_preserves_a_scoped_refresh_without_a_serial_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let stores = Stores::open(&dir);
+    let lexicons = LexiconRegistry::default();
+    let docs = Arc::new(GatedDocs {
+        text: Arc::new(Mutex::new("stale".to_owned())),
+        entered: Arc::new(Barrier::new(2)),
+        release: Arc::new(Barrier::new(2)),
+        gated: AtomicBool::new(true),
+        gate_snapshot: AtomicBool::new(false),
+    });
+    let mut search = SearchIndex::in_memory();
+    search.add_indexer(docs.clone());
+    assert_eq!(hits(&search, &stores, &lexicons, "stale"), 1);
+    docs.gate_snapshot.store(true, Ordering::Relaxed);
+    std::thread::scope(|scope| {
+        let rebuild = scope.spawn(|| {
+            search
+                .rebuild(&stores.indexer_ctx(), NonZeroUsize::new(1).unwrap(), &mut no_cancel)
+                .unwrap()
+        });
+        docs.entered.wait();
+        *docs.text.lock().unwrap() = "fresh".to_owned();
+        search.invalidate_resource("pkg");
+        let refreshed = hits(&search, &stores, &lexicons, "fresh");
+        docs.release.wait();
+        rebuild.join().unwrap();
+        assert_eq!(refreshed, 1);
+    });
+    assert_eq!(hits(&search, &stores, &lexicons, "fresh"), 1);
+    assert_eq!(hits(&search, &stores, &lexicons, "stale"), 0);
+}
+
+#[test]
 fn test_search_stays_available_during_a_scoped_update() {
     let dir = tempfile::tempdir().unwrap();
     let stores = Stores::open(&dir);
@@ -931,6 +971,7 @@ fn test_search_stays_available_during_a_scoped_update() {
         entered: entered.clone(),
         release: release.clone(),
         gated: AtomicBool::new(false),
+        gate_snapshot: AtomicBool::new(false),
     }));
     let search = Arc::new(search);
     assert_eq!(total(&search, &stores, &lexicons), 1);
@@ -968,6 +1009,7 @@ fn test_invalidation_during_a_scoped_update_remains_pending() {
         entered: entered.clone(),
         release: release.clone(),
         gated: AtomicBool::new(false),
+        gate_snapshot: AtomicBool::new(false),
     }));
     let search = Arc::new(search);
     assert_eq!(total(&search, &stores, &lexicons), 1);

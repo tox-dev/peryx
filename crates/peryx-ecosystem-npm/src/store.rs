@@ -22,7 +22,14 @@ pub struct Record {
     pub package: Package,
     pub source: String,
     pub fetched: i64,
+    #[serde(skip)]
+    pub transient: bool,
+    pub fresh_secs: Option<i64>,
+    #[serde(default)]
+    pub must_revalidate: bool,
     pub blobs: BTreeMap<String, String>,
+    #[serde(default)]
+    pub sizes: BTreeMap<String, u64>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub attestations: BTreeMap<String, serde_json::Value>,
 }
@@ -44,6 +51,13 @@ impl Record {
             .transpose()
     }
 
+    fn encode(&self, invalid: StatusCode) -> Result<Vec<u8>, StatusCode> {
+        let data = serde_json::to_vec(self).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        // Wrapping an upstream or publisher document can push it past the JSON depth limit.
+        serde_json::from_slice::<Self>(&data).map_err(|_| invalid)?;
+        Ok(data)
+    }
+
     pub async fn edit(&mut self, state: &ServingState, key: &str) -> Result<(), StatusCode> {
         self.package.revise();
         let data = serde_json::to_vec(self).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -51,16 +65,16 @@ impl Record {
     }
 
     pub fn save(&self, state: &ServingState, key: &str) -> Result<(), StatusCode> {
-        let bytes = serde_json::to_vec(self).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let bytes = self.encode(StatusCode::BAD_GATEWAY)?;
         state
             .meta
             .put_driver_value(key, &bytes)
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        state.invalidate_search_resource(&self.package.name);
+        crate::search::invalidate(state, Some((key, &self.package.name)));
         Ok(())
     }
 
-    pub async fn add(&mut self, state: &ServingState, version: &str, bytes: &[u8]) -> Result<Digest, StatusCode> {
+    pub async fn add(&mut self, state: &ServingState, version: &str, bytes: &[u8]) -> Result<(), StatusCode> {
         let digest = Digest::of(bytes);
         check_digest(state, &digest)?;
         state
@@ -68,8 +82,13 @@ impl Record {
             .put_bytes_as(bytes, &digest)
             .await
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        state
+            .meta
+            .record_committed_placement(digest.as_str(), peryx_ha::ArtifactSource::Proxy);
+        crate::search::placed(state, digest.as_str());
         self.blobs.insert(version.to_owned(), digest.as_str().to_owned());
-        Ok(digest)
+        self.sizes.insert(version.to_owned(), bytes.len() as u64);
+        Ok(())
     }
 
     pub async fn publish(
@@ -87,10 +106,16 @@ impl Record {
             max_accounted_bytes: policies.iter().filter_map(|p| p.max_accounted_bytes()).min(),
             max_resources: policies.iter().filter_map(|p| p.max_resources()).min(),
             max_groups_per_resource: policies.iter().filter_map(|p| p.max_groups_per_resource()).min(),
-            audit: policies.iter().filter(|p| p.enforces_quota()).all(|p| p.quota_audit()),
+            audit: policies
+                .iter()
+                .filter(|policy| policy.enforces_quota() || policy.has_resource_size_limit())
+                .all(|p| p.quota_audit()),
         };
         let digest = Digest::of(bytes);
         check_digest(state, &digest)?;
+        self.blobs.insert(version.to_owned(), digest.as_str().to_owned());
+        self.sizes.insert(version.to_owned(), bytes.len() as u64);
+        let data = self.encode(StatusCode::BAD_REQUEST)?;
         let reservation = state
             .meta
             .reserve_resource_quota(
@@ -104,7 +129,14 @@ impl Record {
                     created_at_unix: (state.clock)(),
                 },
                 limits,
-                policies.iter().filter_map(|p| p.max_resource_size()).min(),
+                // Direct publishes count toward limits on virtual routes that target this index.
+                Some(
+                    policies
+                        .iter()
+                        .filter_map(|policy| policy.max_resource_size())
+                        .min()
+                        .unwrap_or(u64::MAX),
+                ),
             )
             .map_err(|err| match err {
                 QuotaError::Exceeded { .. } | QuotaError::ResourceExceeded { .. } => StatusCode::INSUFFICIENT_STORAGE,
@@ -123,8 +155,6 @@ impl Record {
             .commit_as(&digest)
             .await
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        self.blobs.insert(version.to_owned(), digest.as_str().to_owned());
-        let data = serde_json::to_vec(self).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         Change::Publish(reservation.id, &receipt, operation)
             .commit(state, &self.package.name, &key(hosted, &self.package.name), Some(&data))
             .await?;
@@ -198,6 +228,7 @@ impl Record {
                 return Err(StatusCode::BAD_REQUEST);
             }
             self.package.versions.retain(|v, _| update.versions.contains_key(v));
+            self.sizes.retain(|version, _| update.versions.contains_key(version));
             self.attestations.retain(|v, _| update.versions.contains_key(v));
             self.package.time.retain(|v, _| update.versions.contains_key(v));
             self.blobs = removed.extract_if(.., |v, _| update.versions.contains_key(v)).collect();

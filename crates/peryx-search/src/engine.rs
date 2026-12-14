@@ -146,8 +146,8 @@ impl SearchIndex {
         }
     }
 
-    /// Derivation runs outside the writer lock. A changed store serial forces one locked re-derivation
-    /// so a concurrent scoped update cannot be overwritten. Cancellation preserves the published index.
+    /// A change to the store serial or search epoch during derivation forces a fresh snapshot under
+    /// the writer lock. Blob placement can change the epoch without advancing the journal.
     ///
     /// # Errors
     /// Returns a search error if derivation, publication, or in-flight marker maintenance fails.
@@ -162,7 +162,9 @@ impl SearchIndex {
     ) -> Result<RebuildOutcome, SearchError> {
         let mut snapshot = self.snapshot(ctx)?;
         let _guard = self.rebuild_lock.lock().expect("search rebuild lock");
-        if ctx.meta.current_serial()? != snapshot.frontier {
+        if ctx.meta.current_serial()? != snapshot.frontier
+            || self.state.lock().expect("search state lock").epoch != snapshot.epoch
+        {
             snapshot = self.snapshot(ctx)?;
         }
         let total = snapshot.documents.len() as u64;

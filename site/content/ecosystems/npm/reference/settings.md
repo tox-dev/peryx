@@ -39,3 +39,13 @@ redirects. Use a separate scanner for private packages.
 
 The endpoint accepts plain or gzip-compressed JSON. The encoded request, decoded request and response each have an 8 MiB
 limit. An unsupported request encoding returns `415`.
+
+## Cache freshness
+
+The [server cache settings](@/core/operations/configuration.md) set an upper bound on metadata freshness. npm honors
+shorter upstream lifetimes, including zero. Online, `no-cache` forces a new request and `must-revalidate` prevents stale
+reuse after expiry. An upstream `404` removes that source's record. Responses marked `private` or `no-store` stay out of
+the shared cache.
+
+Offline mode serves stored metadata regardless of age. Verified tarballs remain available while the package references
+them. If a cached tarball disappears, an online request fetches it again and checks its integrity.

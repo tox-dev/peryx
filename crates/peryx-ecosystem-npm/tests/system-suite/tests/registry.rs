@@ -2,7 +2,7 @@ use axum::Router;
 use axum::body::{Body, Bytes, to_bytes};
 use axum::http::{Request, StatusCode};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use peryx::config::{Config, from_toml};
+use peryx::config::{AvailabilityConfig, Config, ReplicationConfig, SecretSource, from_toml};
 use peryx::server::{build_router, build_state, router_for};
 use peryx_core::Digest;
 use peryx_core::{NodeRole, TopologyConfig, TopologyMember, TopologyMode};
@@ -386,8 +386,22 @@ fn protocol_classifies_tarballs_separately_from_metadata() {
     use peryx_driver::rate_limit::RouteClass;
     let plugin = peryx_ecosystem_npm::registration();
     let driver = plugin.registration.driver();
-    assert_eq!(driver.classify_route("reg/pkg/-/pkg-1.0.0.tgz"), RouteClass::Artifact);
+    for path in [
+        "reg/pkg/-/pkg-1.0.0.tgz",
+        "reg/pkg/-/pkg-1.0.0.tgz/",
+        "reg/pkg%2F-%2Fpkg-1.0.0%2Etgz",
+    ] {
+        assert_eq!(driver.classify_route(path), RouteClass::Artifact);
+    }
     assert_eq!(driver.classify_route("reg/@org%2fpkg"), RouteClass::Metadata);
+    for path in [
+        "reg/-/ping",
+        "reg/-/whoami",
+        "reg/-/v1/search",
+        "reg/-/package/pkg/dist-tags",
+    ] {
+        assert_eq!(driver.classify_route(path), RouteClass::Metadata);
+    }
     assert!(plugin.registration.webhook_events().is_empty());
 }
 
@@ -635,6 +649,14 @@ async fn invalid_digest_stops_reclamation() {
     for (key, value) in &rows {
         meta.put_driver_value(key, value).unwrap();
     }
+    request(
+        &router,
+        "GET",
+        "/local/-/v1/search",
+        "",
+        StatusCode::INTERNAL_SERVER_ERROR,
+    )
+    .await;
     let error = state
         .driver_set()
         .blob_reference_drivers()
@@ -834,6 +856,26 @@ async fn unpublish_requires_delete_grant_and_volatile_storage(#[case] volatile: 
     request(&router, "DELETE", "/local/pkg/-rev/revision", "", StatusCode::FORBIDDEN).await;
 }
 
+fn primary() -> AvailabilityConfig {
+    AvailabilityConfig::Dc(ReplicationConfig::Primary {
+        source: "writer-a".into(),
+        token: SecretSource::Literal("secret".into()),
+    })
+}
+
+struct Peer(peryx_storage::blob::BlobStorage);
+
+#[async_trait::async_trait]
+impl peryx_ha::BlobAvailability for Peer {
+    async fn ensure_local(
+        &self,
+        digest: &Digest,
+    ) -> Result<Option<peryx_core::BlobMetadata>, peryx_ha::BlobAvailabilityError> {
+        self.0.put_bytes_as(b"contents", digest).await.unwrap();
+        Ok(self.0.head(digest).await.unwrap())
+    }
+}
+
 struct MetadataDurability(bool);
 
 #[async_trait::async_trait]
@@ -887,13 +929,9 @@ async fn journal_tracks_hosted_writes(
     settings.indexes[1].tokens[0]
         .actions
         .insert(peryx_identity::Action::Delete);
+    settings.availability = primary();
     let mut state = build_state(&settings).unwrap();
     let app = Arc::get_mut(&mut state).unwrap();
-    peryx_ecosystem_npm::registration()
-        .distributed_runtime
-        .unwrap()
-        .install(&mut app.distributed_install_context().unwrap(), &[])
-        .unwrap();
     let address = "http://127.0.0.1:4460/";
     let plan = ConsensusPlan::new(
         "east".into(),
@@ -929,8 +967,11 @@ async fn journal_tracks_hosted_writes(
             }],
             local_node: Some("primary".into()),
         },
-        blobs: peryx_ha::BlobServices::new(None, Arc::new(Durability(confirmed.into())))
-            .with_metadata_durability(Arc::new(MetadataDurability(confirmed))),
+        blobs: peryx_ha::BlobServices::new(
+            Some(Arc::new(Peer(app.serving.blobs.clone()))),
+            Arc::new(Durability(confirmed.into())),
+        )
+        .with_metadata_durability(Arc::new(MetadataDurability(confirmed))),
         analytics: Arc::new(peryx_ha_distributed::DistributedAnalyticsCompleteness),
         capabilities,
         authority_drainer: None,
@@ -973,6 +1014,33 @@ async fn journal_tracks_hosted_writes(
         assert_eq!(state.serving.meta.journal_after(0, 10).unwrap().len(), 1);
     }
     assert_eq!(journal[0].blobs[0].sha256, Digest::of(b"contents").as_str());
+    let meta = &state.serving.meta;
+    let bytes = meta.get_driver_value("npm:hosted/local/@org/pkg").unwrap().unwrap();
+    let alias = String::from_utf8(bytes).unwrap().replace("@org/pkg", "@org/pkg-copy");
+    meta.put_driver_value("npm:hosted/local/@org/pkg-copy", alias.as_bytes())
+        .unwrap();
+    let digest = Digest::of(b"contents");
+    assert!(state.serving.blobs.delete(&digest).await.unwrap());
+    meta.delete_artifact_placement(digest.as_str()).unwrap();
+    let search = "/local/+search?q=pkg&availability=local";
+    assert_eq!(get_json(&router, search).await["total"], 0);
+    assert_eq!(
+        request(&router, "GET", "/local/@org%2fpkg/-/pkg-1.0.0.tgz", "", StatusCode::OK).await,
+        "contents"
+    );
+    assert_eq!(get_json(&router, search).await["total"], 2);
+    meta.delete_artifact_placement(digest.as_str()).unwrap();
+    state.serving.bump_search_epoch();
+    assert_eq!(get_json(&router, search).await["total"], 0);
+    meta.record_committed_placement(digest.as_str(), peryx_ha::ArtifactSource::Proxy);
+    peryx_ha::ReplicaViewApplier::apply_blob_commit(
+        &*state,
+        &[peryx_ha::BlobCommit {
+            digest: digest.as_str().into(),
+            keys: vec!["npm:hosted/local/@org/pkg-copy".into()],
+        }],
+    );
+    assert_eq!(get_json(&router, search).await["total"], 2);
     let key = journal[0].mutations[0].key();
     assert_eq!(key, "npm:hosted/local/@org/pkg");
     let keys = [key.to_owned(), "other:key".to_owned()];
@@ -1042,6 +1110,7 @@ async fn search_follows_hosted_precedence_and_protection() {
             .await;
         request(&router, "GET", &format!("/remote/{name}"), "", StatusCode::OK).await;
     }
+    assert_eq!(get_json(&router, "/team/npm/-/v1/search?text=null").await["total"], 0);
     let search = "/team/npm/-/v1/search?text=external&size=1&from=0&quality=0";
     assert_eq!(
         get_json(&router, search).await["objects"][0]["package"]["maintainers"],
@@ -1056,13 +1125,14 @@ async fn search_follows_hosted_precedence_and_protection() {
     assert_eq!(get_json(&router, global).await["results"][0]["type"], "cached");
     let mut doc = publish("external", "1.0.0");
     doc["versions"]["1.0.0"]["description"] = json!("Private library");
+    doc["versions"]["1.0.0"]["keywords"] = json!(["test-keyword"]);
     request(&router, "PUT", "/local/external", &doc.to_string(), StatusCode::CREATED).await;
-    let found = get_json(&router, "/team/npm/-/v1/search?text=private+Library").await;
+    let found = get_json(&router, "/team/npm/-/v1/search?text=private+Library+test-keyword").await;
     let published = get_json(&router, "/local/external").await["time"]["1.0.0"].clone();
     assert!(published.as_str().unwrap().ends_with('Z'));
     assert_eq!(
         found["objects"][0]["package"],
-        json!({"name":"external","version":"1.0.0","description":"Private library","maintainers":[],"date":published})
+        json!({"name":"external","version":"1.0.0","description":"Private library","keywords":["test-keyword"],"maintainers":[],"date":published})
     );
     assert_eq!(get_json(&router, global).await["results"][0]["type"], "uploaded");
     request(
@@ -1508,4 +1578,351 @@ async fn browse_respects_layer_access(#[case] public: bool) {
             Err(peryx_driver::serving::BrowseError::Internal(_))
         ));
     }
+}
+
+#[rstest]
+#[case(1, "/local/pkg", false, StatusCode::INSUFFICIENT_STORAGE)]
+#[case(1, "/local/pkg", true, StatusCode::CREATED)]
+#[case(2, "/team/npm/pkg", false, StatusCode::INSUFFICIENT_STORAGE)]
+#[tokio::test]
+async fn package_limit_counts_each_release(
+    #[case] position: usize,
+    #[case] route: &str,
+    #[case] audit: bool,
+    #[case] expected: StatusCode,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut settings = config(&dir, "http://localhost", true);
+    settings.indexes[position].policy.max_resource_size_bytes = Some(15);
+    settings.indexes[position].policy.quota_audit = audit;
+    let router = build_router(&settings).unwrap();
+    request(
+        &router,
+        "PUT",
+        "/local/pkg",
+        &publish("pkg", "1.0.0").to_string(),
+        StatusCode::CREATED,
+    )
+    .await;
+    request(&router, "PUT", route, &publish("pkg", "2.0.0").to_string(), expected).await;
+}
+
+#[tokio::test]
+async fn upstream_expiry_evicts_deleted_packages() {
+    use std::sync::atomic::{AtomicI64, Ordering};
+    let dir = tempfile::tempdir().unwrap();
+    let upstream = MockServer::start().await;
+    let mut settings = config(&dir, &upstream.uri(), false);
+    settings.cache_ttl_secs = 300;
+    let mut state = build_state(&settings).unwrap();
+    let now = Arc::new(AtomicI64::new(1000));
+    let clock = now.clone();
+    Arc::get_mut(&mut Arc::get_mut(&mut state).unwrap().serving)
+        .unwrap()
+        .clock = Arc::new(move || clock.load(Ordering::Relaxed));
+    let router = router_for(state, Router::new());
+    Mock::given(path("/pkg"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("Cache-Control", "max-age=60, s-maxage=10")
+                .set_body_json(package("pkg", "1.0.0", &upstream.uri())),
+        )
+        .up_to_n_times(1)
+        .expect(1)
+        .mount(&upstream)
+        .await;
+    Mock::given(path("/pkg"))
+        .respond_with(ResponseTemplate::new(404))
+        .expect(1)
+        .mount(&upstream)
+        .await;
+    get_json(&router, "/remote/pkg").await;
+    assert_eq!(get_json(&router, "/remote/-/v1/search").await["total"], 1);
+    now.store(1009, Ordering::Relaxed);
+    get_json(&router, "/remote/pkg").await;
+    now.store(1010, Ordering::Relaxed);
+    request(&router, "GET", "/remote/pkg", "", StatusCode::NOT_FOUND).await;
+    assert_eq!(get_json(&router, "/remote/-/v1/search").await["total"], 0);
+    drop(router);
+    let offline = registry(&dir, &upstream.uri(), true);
+    request(&offline, "GET", "/remote/pkg", "", StatusCode::NOT_FOUND).await;
+}
+
+#[tokio::test]
+async fn private_upstream_response_is_not_indexed() {
+    let dir = tempfile::tempdir().unwrap();
+    let upstream = MockServer::start().await;
+    let router = registry(&dir, &upstream.uri(), false);
+    Mock::given(path("/pkg"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("Cache-Control", "private")
+                .set_body_json(package("pkg", "1.0.0", &format!("{}/bytes", upstream.uri()))),
+        )
+        .mount(&upstream)
+        .await;
+    assert_eq!(get_json(&router, "/remote/pkg").await["name"], "pkg");
+    Mock::given(path("/bytes"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes("contents"))
+        .mount(&upstream)
+        .await;
+    assert_eq!(
+        request(&router, "GET", "/remote/pkg/-/pkg-1.0.0.tgz", "", StatusCode::OK).await,
+        "contents"
+    );
+    assert_eq!(get_json(&router, "/remote/-/v1/search").await["total"], 0);
+}
+
+#[tokio::test]
+async fn cached_older_release_counts_as_local_and_refills_after_blob_loss() {
+    let dir = tempfile::tempdir().unwrap();
+    let upstream = MockServer::start().await;
+    let url = format!("{}/bytes", upstream.uri());
+    let mut doc = package("pkg", "2.0.0", &url);
+    doc["versions"]["1.0.0"] = package("pkg", "1.0.0", &url)["versions"]["1.0.0"].take();
+    Mock::given(path("/pkg"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(doc))
+        .expect(1)
+        .mount(&upstream)
+        .await;
+    Mock::given(path("/bytes"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes("contents"))
+        .expect(2)
+        .mount(&upstream)
+        .await;
+    let mut settings = config(&dir, &upstream.uri(), false);
+    settings.indexes[2].policy.max_artifact_size_bytes = Some(7);
+    let state = build_state(&settings).unwrap();
+    let router = router_for(state.clone(), Router::new());
+    let search = "/remote/+search?q=pkg&availability=local";
+    get_json(&router, "/remote/pkg").await;
+    assert_eq!(get_json(&router, search).await["total"], 0);
+    let path = "/remote/pkg/-/pkg-1.0.0.tgz";
+    assert_eq!(request(&router, "GET", path, "", StatusCode::OK).await, "contents");
+    assert_eq!(get_json(&router, search).await["total"], 1);
+    assert_eq!(
+        get_json(&router, "/team/npm/+search?q=pkg&availability=local").await["total"],
+        0
+    );
+    request(
+        &router,
+        "GET",
+        "/team/npm/pkg/-/pkg-1.0.0.tgz",
+        "",
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    request(
+        &router,
+        "PUT",
+        "/local/copy",
+        &publish("copy", "1.0.0").to_string(),
+        StatusCode::CREATED,
+    )
+    .await;
+    state
+        .serving
+        .meta
+        .delete_artifact_placement(Digest::of(b"contents").as_str())
+        .unwrap();
+    state.serving.bump_search_epoch();
+    let copy = "/local/+search?q=copy&availability=local";
+    assert_eq!(get_json(&router, copy).await["total"], 0);
+    assert_eq!(get_json(&router, search).await["total"], 0);
+    assert!(state.serving.blobs.delete(&Digest::of(b"contents")).await.unwrap());
+    let latest = "/remote/pkg/-/pkg-2.0.0.tgz";
+    assert_eq!(request(&router, "GET", latest, "", StatusCode::OK).await, "contents");
+    assert_eq!(get_json(&router, copy).await["total"], 1);
+    assert_eq!(request(&router, "GET", path, "", StatusCode::OK).await, "contents");
+}
+
+#[tokio::test]
+async fn offline_search_honors_a_new_source_pin() {
+    let dir = tempfile::tempdir().unwrap();
+    let upstream = MockServer::start().await;
+    Mock::given(path("/pkg"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(package("pkg", "1.0.0", &upstream.uri())))
+        .expect(1)
+        .mount(&upstream)
+        .await;
+    let router = registry(&dir, &upstream.uri(), false);
+    get_json(&router, "/remote/pkg").await;
+    assert_eq!(get_json(&router, "/remote/+search?q=pkg").await["total"], 1);
+    drop(router);
+    let mut settings = config(&dir, &upstream.uri(), true);
+    if let peryx::config::IndexKind::Cached { routing, .. } = &mut settings.indexes[0].kind {
+        let mut other = routing.upstreams[0].clone();
+        "other".clone_into(&mut other.name);
+        routing.upstreams.push(other);
+        routing.pins.insert("pkg".into(), "other".into());
+    }
+    let router = build_router(&settings).unwrap();
+    request(&router, "GET", "/remote/pkg", "", StatusCode::NOT_FOUND).await;
+    assert_eq!(get_json(&router, "/remote/-/v1/search").await["total"], 0);
+    assert_eq!(get_json(&router, "/remote/+search?q=pkg").await["total"], 0);
+}
+
+#[rstest]
+#[case("no-cache")]
+#[case("s-maxage=0")]
+#[case("max-age=0, must-revalidate")]
+#[tokio::test]
+async fn required_revalidation_prevents_stale_reads(#[case] directive: &'static str) {
+    let dir = tempfile::tempdir().unwrap();
+    let upstream = MockServer::start().await;
+    let router = registry(&dir, &upstream.uri(), false);
+    Mock::given(path("/pkg"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("Cache-Control", directive)
+                .set_body_json(package("pkg", "1.0.0", &upstream.uri())),
+        )
+        .up_to_n_times(1)
+        .mount(&upstream)
+        .await;
+    Mock::given(path("/pkg"))
+        .respond_with(ResponseTemplate::new(501))
+        .mount(&upstream)
+        .await;
+    assert_eq!(get_json(&router, "/remote/pkg").await["name"], "pkg");
+    request(&router, "GET", "/remote/pkg", "", StatusCode::BAD_GATEWAY).await;
+}
+
+#[rstest]
+#[case("127.0.0.1:443", "https://packages.example")]
+#[case("192.0.2.1:443", "http://backend:4433")]
+#[tokio::test]
+async fn tarball_origin_respects_proxy_trust(#[case] peer: &str, #[case] origin: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut settings = config(&dir, "http://localhost", true);
+    settings.rate_limit.trusted_proxies = vec!["127.0.0.1/32".parse().unwrap()];
+    let router = build_router(&settings).unwrap();
+    request(
+        &router,
+        "PUT",
+        "/local/pkg",
+        &publish("pkg", "1.0.0").to_string(),
+        StatusCode::CREATED,
+    )
+    .await;
+    let req = Request::get("/team/npm/pkg/latest")
+        .header("host", "backend:4433")
+        .header("x-forwarded-host", "packages.example")
+        .header("x-forwarded-proto", "https")
+        .extension(axum::extract::ConnectInfo(
+            peer.parse::<std::net::SocketAddr>().unwrap(),
+        ))
+        .body(Body::empty())
+        .unwrap();
+    let response = router.oneshot(req).await.unwrap();
+    let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
+    let doc: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(doc["dist"]["tarball"], format!("{origin}/team/npm/pkg/-/pkg-1.0.0.tgz"));
+}
+
+#[tokio::test]
+async fn nested_metadata_cannot_leave_unreadable_records() {
+    let dir = tempfile::tempdir().unwrap();
+    let upstream = MockServer::start().await;
+    let state = build_state(&config(&dir, &upstream.uri(), false)).unwrap();
+    let router = router_for(state.clone(), Router::new());
+    let mut extra = Value::Null;
+    for _ in 0..126 {
+        extra = Value::Array(vec![extra]);
+    }
+    let mut remote = package("pkg", "1.0.0", &upstream.uri());
+    remote["extra"] = extra.clone();
+    Mock::given(path("/pkg"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(remote))
+        .mount(&upstream)
+        .await;
+    request(&router, "GET", "/remote/pkg", "", StatusCode::BAD_GATEWAY).await;
+    let mut doc = publish("pkg", "1.0.0");
+    doc["extra"] = extra;
+    request(&router, "PUT", "/local/pkg", &doc.to_string(), StatusCode::BAD_REQUEST).await;
+    assert!(
+        state
+            .serving
+            .blobs
+            .head(&Digest::of(b"contents"))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    request(
+        &router,
+        "PUT",
+        "/local/pkg",
+        &publish("pkg", "1.0.0").to_string(),
+        StatusCode::CREATED,
+    )
+    .await;
+    assert_eq!(get_json(&router, "/local/pkg/latest").await["version"], "1.0.0");
+    assert_eq!(get_json(&router, "/remote/-/v1/search").await["total"], 0);
+}
+
+#[tokio::test]
+async fn checkpoint_replacement_reloads_cached_search_results() {
+    use peryx_ha::ReplicaViewApplier as _;
+    let dir = tempfile::tempdir().unwrap();
+    let mut settings = config(&dir, "http://localhost", true);
+    settings.availability = primary();
+    let state = build_state(&settings).unwrap();
+    let router = router_for(state.clone(), Router::new());
+    let key = "npm:hosted/local/pkg";
+    let search = "/local/-/v1/search";
+    let mut first = publish("pkg", "1.0.0");
+    first["versions"]["1.0.0"]["description"] = json!("original");
+    request(&router, "PUT", "/local/pkg", &first.to_string(), StatusCode::CREATED).await;
+    let global = "/local/+search?q=pkg&availability=local";
+    assert_eq!(get_json(&router, global).await["total"], 1);
+    let checkpoint = state.serving.meta.get_driver_value(key).unwrap().unwrap();
+    let mut second = publish("pkg", "2.0.0");
+    second["versions"]["2.0.0"]["description"] = json!("replacement");
+    request(&router, "PUT", "/local/pkg", &second.to_string(), StatusCode::CREATED).await;
+    assert_eq!(get_json(&router, global).await["results"][0]["summary"], "replacement");
+    assert_eq!(
+        get_json(&router, search).await["objects"][0]["package"]["version"],
+        "2.0.0"
+    );
+    state.serving.meta.put_driver_value(key, &checkpoint).unwrap();
+    state.invalidate_checkpoint();
+    state.replace_checkpoint(1).unwrap();
+    let restored = get_json(&router, global).await;
+    assert_eq!(restored["total"], 1);
+    assert_eq!(restored["results"][0]["summary"], "original");
+    assert_eq!(
+        get_json(&router, search).await["objects"][0]["package"]["version"],
+        "1.0.0"
+    );
+}
+
+#[tokio::test]
+async fn search_recovers_when_missing_versions_exceed_the_tracking_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = build_state(&config(&dir, "https://registry.example", true)).unwrap();
+    let router = router_for(state.clone(), Router::new());
+    let meta = &state.serving.meta;
+    let mut record = json!({
+        "package": package("original", "1.0.0", "https://registry.example/bytes"),
+        "source": "", "fetched": 0, "blobs": {"1.0.0": Digest::of(b"contents").as_str()}
+    });
+    for patch in 0..4096_u32 {
+        let version = format!("0.0.{patch}");
+        record["package"]["versions"][&version] = json!({"name": "original", "version": version});
+        record["blobs"][&version] = json!(Digest::of(&patch.to_be_bytes()).as_str());
+    }
+    meta.put_driver_value("npm:hosted/local/original", &serde_json::to_vec(&record).unwrap())
+        .unwrap();
+    let search = "/local/+search?q=original&availability=local";
+    assert_eq!(get_json(&router, search).await["total"], 0);
+    request(
+        &router,
+        "PUT",
+        "/local/copy",
+        &publish("copy", "1.0.0").to_string(),
+        StatusCode::CREATED,
+    )
+    .await;
+    assert_eq!(get_json(&router, search).await["total"], 1);
 }

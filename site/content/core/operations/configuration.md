@@ -43,7 +43,8 @@ selected socket address. `serve` passes its selected address to the listener wit
 
 `cache_ttl_secs` is both a fallback and a ceiling. When an upstream response carries a usable `Cache-Control` lifetime
 (`s-maxage` or `max-age`) that is **shorter**, that lifetime governs the page; a longer one is clamped to
-`cache_ttl_secs`. The fallback applies when the header is absent, `no-cache`/`no-store`, or zero.
+`cache_ttl_secs`. The fallback applies when the header is absent. See
+[npm cache freshness](@/ecosystems/npm/reference/settings.md#cache-freshness) for revalidation and storage directives.
 
 The ceiling limits how long peryx trusts an upstream `Cache-Control` value. An upstream or CDN that answers
 `max-age=31536000` would otherwise pin a page in the cache for a year with no revalidation. Raise `cache_ttl_secs` if

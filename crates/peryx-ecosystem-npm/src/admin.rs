@@ -49,7 +49,7 @@ impl CacheDriver for Npm {
                     index: (*index).to_owned(),
                     resource: record.package.name.clone(),
                     fetched_at_unix: record.fetched,
-                    fresh_secs: None,
+                    fresh_secs: record.fresh_secs,
                     body_bytes: serde_json::to_vec(&record.package)?.len() as u64,
                     record_bytes: raw.len() as u64,
                     key: key.into(),
@@ -92,7 +92,7 @@ impl CachePurgeDriver for Npm {
             .await;
         let report = self.purge_resource(&state.meta, index, resource, apply)?;
         if apply {
-            state.invalidate_search_resource(resource);
+            crate::search::invalidate(&state, Some((&format!("npm:cached/{index}/{resource}"), resource)));
         }
         Ok(report)
     }

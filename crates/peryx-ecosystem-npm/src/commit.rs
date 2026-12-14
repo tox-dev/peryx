@@ -57,10 +57,11 @@ impl Change<'_> {
             Err(StatusCode::SERVICE_UNAVAILABLE)
         };
         if result.is_ok() {
-            state.invalidate_search_resource(name);
             if let Self::Publish(_, receipt, _) = self {
                 state.record_home_placement(receipt.digest.as_str(), receipt.size, epoch);
+                crate::search::placed(state, receipt.digest.as_str());
             }
+            crate::search::invalidate(state, Some((key, name)));
         }
         state.release_authority_epoch_write(lease).await;
         let Some(commit) = result? else {
@@ -127,6 +128,16 @@ impl Change<'_> {
 }
 
 impl ReplicatedApplyDriver for Npm {
+    fn blobs_placed(&self, state: &ServingState, committed: &[peryx_ha::BlobCommit]) {
+        for commit in committed {
+            crate::search::placed(state, &commit.digest);
+        }
+    }
+
+    fn invalidate_checkpoint(&self, state: &ServingState) {
+        crate::search::invalidate(state, None);
+    }
+
     fn apply_replicated_changes<'key>(
         &self,
         state: &ServingState,
@@ -135,7 +146,7 @@ impl ReplicatedApplyDriver for Npm {
         let mut applied = BTreeSet::new();
         for key in changed_keys {
             if let Some((_, name)) = key.strip_prefix("npm:hosted/").and_then(|rest| rest.split_once('/')) {
-                state.invalidate_search_resource(name);
+                crate::search::invalidate(state, Some((key, name)));
                 applied.insert(key.as_str());
             }
         }
