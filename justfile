@@ -48,6 +48,7 @@ _codspeed-target-contract:
     jq -e '
       def benches($package):
         [.packages[] | select(.name == $package) | .targets[] | select(.kind == ["bench"])];
+      (benches("peryx-ecosystem-npm") | map(.name)) == ["registry"] and
       (benches("peryx-ecosystem-oci") | length) == 4 and
       (benches("peryx-ecosystem-pypi") | map(select(."required-features" | length == 0)) | length) == 7 and
       (benches("peryx-ecosystem-pypi") | map(select(.name == "serve" or .name == "transform")) | length) == 2

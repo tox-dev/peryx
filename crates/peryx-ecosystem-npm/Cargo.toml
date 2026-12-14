@@ -32,5 +32,18 @@ tracing.workspace = true
 url.workspace = true
 utoipa.workspace = true
 
+[dev-dependencies]
+criterion = { workspace = true, features = ["async_tokio"] }
+peryx-http.workspace = true
+peryx-upstream.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["rt", "net", "time"] }
+tower = { workspace = true, features = ["util"] }
+wiremock.workspace = true
+
+[[bench]]
+name = "registry"
+harness = false
+
 [lints]
 workspace = true

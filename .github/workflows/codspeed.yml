@@ -49,6 +49,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - ecosystem: npm
+            package: peryx-ecosystem-npm
+            suite: all
           - ecosystem: OCI
             package: peryx-ecosystem-oci
             suite: all
@@ -72,7 +75,7 @@ jobs:
         uses: $/.github/actions/setup
         with:
           tools: just cargo:cargo-codspeed
-          # The three legs share one cache key and the first to finish used to win the write, which was
+          # The jobs share one cache key and the first to finish used to win the write, which was
           # the parsing leg with the fewest artifacts. The serving leg builds the superset.
           cache-save: ${{ github.ref == 'refs/heads/main' && matrix.suite == 'serving' }}
       - name: 🏗️ Build benchmarks
