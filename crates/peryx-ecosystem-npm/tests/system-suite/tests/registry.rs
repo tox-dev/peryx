@@ -1159,3 +1159,145 @@ fn npmrc_scopes_credentials_to_the_route() {
     );
     assert!(snippet.text(&base, "team/npm", true, "pip").unwrap().is_none());
 }
+
+const AUDIT: &str = "/team/npm/-/npm/v1/security/advisories/bulk";
+
+fn audit_settings(dir: &TempDir, upstream: &MockServer) -> Config {
+    let mut settings = config(dir, &upstream.uri(), false);
+    settings.indexes[2]
+        .ecosystem_settings
+        .insert("audit_upstream".into(), "remote/primary".into());
+    settings
+}
+
+#[tokio::test]
+async fn audit_does_not_forward_private_or_pinned_dependencies() {
+    let dir = tempfile::tempdir().unwrap();
+    let upstream = MockServer::start().await;
+    let mut settings = audit_settings(&dir, &upstream);
+    let peryx::config::IndexKind::Cached { routing, .. } = &mut settings.indexes[0].kind else {
+        unreachable!()
+    };
+    let mut other = routing.upstreams[0].clone();
+    "other".clone_into(&mut other.name);
+    routing.upstreams.push(other);
+    routing.pins.insert("pinned".into(), "other".into());
+    let router = build_router(&settings).unwrap();
+    request(
+        &router,
+        "PUT",
+        "/local/private",
+        &publish("private", "1.0.0").to_string(),
+        StatusCode::CREATED,
+    )
+    .await;
+    for name in ["internal", "private", "pinned"] {
+        request(
+            &router,
+            "POST",
+            AUDIT,
+            &json!({name:["1.0.0"],"pkg":["1.2.3"]}).to_string(),
+            StatusCode::FORBIDDEN,
+        )
+        .await;
+    }
+    request(
+        &router,
+        "POST",
+        "/remote/-/npm/v1/security/advisories/bulk",
+        "{}",
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    request(
+        &router,
+        "POST",
+        AUDIT,
+        r#"{"pkg":["invalid"]}"#,
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    assert!(upstream.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn audit_sends_only_validated_packages() {
+    let dir = tempfile::tempdir().unwrap();
+    let upstream = MockServer::start().await;
+    let router = build_router(&audit_settings(&dir, &upstream)).unwrap();
+    let result = json!({"pkg":[{"id":17,"severity":"high"}]});
+    Mock::given(method("POST"))
+        .and(path("/-/npm/v1/security/advisories/bulk"))
+        .and(wiremock::matchers::body_json(json!({"pkg":["1.2.3"]})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(&result))
+        .expect(1)
+        .mount(&upstream)
+        .await;
+    let response = gzip_audit(&router, br#"{"pkg":["1.2.3"]}"#).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), 1024).await.unwrap();
+    assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), result);
+    let requests = upstream.received_requests().await.unwrap();
+    assert!(!requests[0].headers.contains_key("authorization"));
+}
+
+async fn gzip_audit(router: &Router, bytes: &[u8]) -> axum::response::Response {
+    use std::io::Write as _;
+    let mut encoded = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    encoded.write_all(bytes).unwrap();
+    let req = Request::post(AUDIT)
+        .header("authorization", "Bearer test-secret")
+        .header("content-encoding", "gzip")
+        .body(Body::from(encoded.finish().unwrap()))
+        .unwrap();
+    router.clone().oneshot(req).await.unwrap()
+}
+
+#[tokio::test]
+async fn audit_rejects_oversized_or_unsupported_requests() {
+    let dir = tempfile::tempdir().unwrap();
+    let upstream = MockServer::start().await;
+    let router = build_router(&audit_settings(&dir, &upstream)).unwrap();
+    let oversized = vec![b' '; 8 * 1024 * 1024 + 1];
+    assert_eq!(
+        gzip_audit(&router, &oversized).await.status(),
+        StatusCode::PAYLOAD_TOO_LARGE
+    );
+    let req = Request::post(AUDIT)
+        .header("content-encoding", "unknown")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        router.clone().oneshot(req).await.unwrap().status(),
+        StatusCode::UNSUPPORTED_MEDIA_TYPE
+    );
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(oversized))
+        .expect(1)
+        .mount(&upstream)
+        .await;
+    request(&router, "POST", AUDIT, "{}", StatusCode::BAD_GATEWAY).await;
+}
+
+#[tokio::test]
+async fn audit_does_not_follow_redirects() {
+    let dir = tempfile::tempdir().unwrap();
+    let upstream = MockServer::start().await;
+    let router = build_router(&audit_settings(&dir, &upstream)).unwrap();
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(307).insert_header("location", "/redirect"))
+        .expect(1)
+        .mount(&upstream)
+        .await;
+    request(&router, "POST", AUDIT, "{}", StatusCode::BAD_GATEWAY).await;
+}
+
+#[tokio::test]
+async fn audit_requires_a_named_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut settings = config(&dir, "https://example.test", false);
+    settings.indexes[0]
+        .ecosystem_settings
+        .insert("audit_upstream".into(), true.into());
+    assert!(format!("{:#}", build_router(&settings).unwrap_err()).contains("audit_upstream requires index/source"));
+}

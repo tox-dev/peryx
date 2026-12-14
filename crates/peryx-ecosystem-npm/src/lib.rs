@@ -8,6 +8,7 @@ use peryx_driver::serving::{
 };
 use peryx_plugin_registry::PluginRegistration;
 
+mod audit;
 mod cache;
 mod commit;
 mod package;
@@ -83,11 +84,23 @@ impl EcosystemConfig for Npm {
         name: &str,
         settings: &toml::Table,
     ) -> Result<Option<CompiledEcosystemSettings>, String> {
-        settings.keys().next().map_or(Ok(None), |key| {
-            Err(format!(
+        if let Some(key) = settings.keys().find(|k| k.as_str() != "audit_upstream") {
+            return Err(format!(
                 "compile settings for {name}: unknown field `{key}` in `[index.settings]`"
-            ))
-        })
+            ));
+        }
+        let Some(target) = settings.get("audit_upstream") else {
+            return Ok(None);
+        };
+        let (index, source) = target
+            .as_str()
+            .and_then(|s| s.split_once('/'))
+            .filter(|(i, s)| !i.is_empty() && !s.is_empty())
+            .ok_or_else(|| format!("{name}: audit_upstream requires index/source"))?;
+        Ok(Some(CompiledEcosystemSettings::new(
+            ECOSYSTEM,
+            (index.to_owned(), source.to_owned()),
+        )))
     }
 }
 
@@ -95,8 +108,19 @@ impl EcosystemRuntime for Npm {
     fn install(
         &self,
         context: &mut RuntimeInstallContext<'_>,
-        _: &[(&str, &CompiledEcosystemSettings)],
+        settings: &[(&str, &CompiledEcosystemSettings)],
     ) -> Result<(), String> {
+        let mut targets = audit::Targets::default();
+        for (name, setting) in settings {
+            targets.0.insert(
+                (*name).to_owned(),
+                setting
+                    .value::<(String, String)>()
+                    .expect("compiled npm settings")
+                    .clone(),
+            );
+        }
+        context.register_service(Arc::new(targets));
         context.register_protocol(self.driver(), Arc::new(Self));
         context.register_lexicon(
             ECOSYSTEM,

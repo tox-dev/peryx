@@ -56,8 +56,8 @@ impl IndexedProtocolDriver for Npm {
         write(&state, request).await.unwrap_or_else(error)
     }
 
-    async fn post(&self, _: Arc<ServingState>, _: String, _: Request) -> Response {
-        error(StatusCode::NOT_FOUND)
+    async fn post(&self, state: Arc<ServingState>, path: String, request: Request) -> Response {
+        crate::audit::bulk(&state, &path, request).await.unwrap_or_else(error)
     }
 
     async fn delete(&self, state: Arc<ServingState>, request: Request) -> Response {
@@ -69,7 +69,7 @@ fn error(status: StatusCode) -> Response {
     (status, Json(json!({"error": status.canonical_reason()}))).into_response()
 }
 
-fn credentials(headers: &HeaderMap) -> Option<BasicCredentials> {
+pub fn credentials(headers: &HeaderMap) -> Option<BasicCredentials> {
     let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
     strip_auth_scheme(value, "Bearer")
         .map(|token| BasicCredentials {
