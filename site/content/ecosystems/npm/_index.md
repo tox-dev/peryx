@@ -40,9 +40,26 @@ to the route the client used. See [HTTP endpoints](@/ecosystems/npm/reference/en
 
 ## Web UI and search
 
-Open an index to browse package names, latest versions and descriptions. A package link opens its metadata. The list and
-`npm search` use hosted records and cached metadata with a `latest` tag. Neither queries a remote catalog. For a virtual
-index with a restricted layer, use `npm search` so peryx can check the caller's access on every layer.
+Open an index and choose a package to see its releases. The page opens at `latest`. If the publisher has only used
+prerelease tags, it opens at the highest version. Choose a version to copy its install command, read its README, check
+dependencies or download its tarball. The download uses the same index route. Configure that route in `.npmrc` before
+running the install command.
+
+The source badge identifies the hosted or cached index. **Metadata only** means this node has seen the release but has
+yet to fetch its tarball. **Local** means the node recorded the download or publish. Check the exact version you need
+before [taking a worker offline](@/ecosystems/npm/guides/ci-cache.md).
+
+<figure class="screen">
+  <img class="screen-light" src="/screens/npm-package-light.png"
+       alt="A hosted npm package with a pinned install command, integrity digest and release tags" loading="lazy">
+  <img class="screen-dark" src="/screens/npm-package-dark.png"
+       alt="A hosted npm package with a pinned install command, integrity digest and release tags" loading="lazy">
+  <figcaption>Select a version to inspect what a lockfile will install, even after a tag moves.</figcaption>
+</figure>
+
+The package list and `npm search` use local records. Search requires a resolvable `latest` tag. Use the package list to
+find a release published only under `beta`. For a virtual index with a restricted layer, use `npm search` so peryx can
+check the caller's access on every layer.
 
 ## Operational checks
 
