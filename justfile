@@ -1198,7 +1198,8 @@ site-readthedocs: _site-changelog
 
 # Validate the cargo-dist release plan.
 release-plan: _project-temp
-    dist plan --output-format=json > /dev/null
+    dist plan --output-format=json \
+      | jq -e '[.releases[].app_name] | if . == ["peryx"] then . else error("Expected only peryx, got \(.)") end'
 
 # Run the OCI distribution-spec conformance suite.
 conformance suite binary="": _project-temp
