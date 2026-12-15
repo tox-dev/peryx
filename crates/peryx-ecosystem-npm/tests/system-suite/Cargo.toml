@@ -8,7 +8,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-peryx = { path = "../../../peryx", version = "2026.1215.0", default-features = false, features = ["composition-npm"] }
+peryx = { path = "../../../peryx", version = "2026.1215.1", default-features = false, features = ["composition-npm"] }
 
 [dev-dependencies]
 async-trait.workspace = true

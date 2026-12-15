@@ -3,6 +3,25 @@
 Each release lists user-facing changes merged since the previous one. Versions follow the calendar as `YYYY.MDD.N`: the
 year, the month and zero-padded day, and a counter for several releases on one day.
 
+<a name="release-2026-1215-1"></a>
+
+## 2026.1215.1 (2026-12-15)
+
+<a name="release-2026-1215-1-fixed"></a>
+
+### Fixed
+
+#### Ship npm support in the Peryx binary ([#2462](https://github.com/tox-dev/peryx/pull/2462)) by [@gaborbernat](https://github.com/gaborbernat)
+
+The 2026.1215.0 build stopped before publication because it tried to package the npm benchmark. Release builds now
+package only the Peryx application. See [npm registry setup](https://peryx.readthedocs.io/en/latest/ecosystems/npm/) for
+configuration examples.
+
+#### Make the software bill of materials generator optional for local builds ([#2460](https://github.com/tox-dev/peryx/pull/2460)) by [@gaborbernat](https://github.com/gaborbernat)
+
+Set `PYTHON_SBOM_DISABLE=1` to build a Python wheel without installing the generator. For builds without isolation that
+include a software bill of materials, install the `build` dependency group first.
+
 <a name="release-2026-1215-0"></a>
 
 ## 2026.1215.0 (2026-12-15)

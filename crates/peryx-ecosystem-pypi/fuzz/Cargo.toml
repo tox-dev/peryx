@@ -12,7 +12,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-peryx-ecosystem-pypi = { version = "2026.1215.0", path = ".." }
+peryx-ecosystem-pypi = { version = "2026.1215.1", path = ".." }
 
 [[bin]]
 name = "pypi_filename"
