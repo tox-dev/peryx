@@ -3,6 +3,28 @@
 Each release lists user-facing changes merged since the previous one. Versions follow the calendar as `YYYY.MDD.N`: the
 year, the month and zero-padded day, and a counter for several releases on one day.
 
+<a name="release-2026-1215-0"></a>
+
+## 2026.1215.0 (2026-12-15)
+
+<a name="release-2026-1215-0-added"></a>
+
+### Added
+
+#### Serve npm packages ([#2457](https://github.com/tox-dev/peryx/pull/2457)) by [@gaborbernat](https://github.com/gaborbernat)
+
+Set `ecosystem = "npm"` to cache upstream packages, publish hosted versions or combine both behind one virtual registry.
+In distributed deployments, Peryx replicates hosted releases and keeps upstream caches local to each node.
+
+<a name="release-2026-1215-0-fixed"></a>
+
+### Fixed
+
+#### Time out stalled TLS handshakes on the ACME listener ([#2454](https://github.com/tox-dev/peryx/pull/2454)) by [@gaborbernat](https://github.com/gaborbernat)
+
+The `[acme]` listener now closes a connection whose TLS handshake hasn't finished within 10 seconds, the same limit the
+`[tls]` listener applies.
+
 <a name="release-2026-1118-1"></a>
 
 ## 2026.1118.1 (2026-11-18)
