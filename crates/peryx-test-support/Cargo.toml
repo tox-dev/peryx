@@ -44,7 +44,7 @@ nix = { version = "0.32.0", features = ["fs", "poll", "signal"] }
 unix-ancillary = "0.6.0"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Threading"] }
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_System_Threading"] }
 
 [dev-dependencies]
 peryx-core.workspace = true
