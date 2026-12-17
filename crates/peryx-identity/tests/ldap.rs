@@ -446,7 +446,6 @@ enum TlsMaterialError {
 }
 
 fn server_config(certificate_pem: &[u8], private_key_pem: &[u8]) -> Result<ServerConfig, TlsMaterialError> {
-    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let certificates = CertificateDer::pem_slice_iter(certificate_pem)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|_| TlsMaterialError::InvalidCertificate)?;
@@ -457,7 +456,9 @@ fn server_config(certificate_pem: &[u8], private_key_pem: &[u8]) -> Result<Serve
         rustls_pki_types::pem::Error::NoItemsFound => TlsMaterialError::MissingPrivateKey,
         _ => TlsMaterialError::InvalidPrivateKey,
     })?;
-    ServerConfig::builder()
+    ServerConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
+        .with_safe_default_protocol_versions()
+        .unwrap()
         .with_no_client_auth()
         .with_single_cert(certificates, private_key)
         .map_err(|_| TlsMaterialError::Mismatched)

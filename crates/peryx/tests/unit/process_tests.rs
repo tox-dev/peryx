@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use rstest::rstest;
+use rustls::crypto::aws_lc_rs::default_provider;
 
 use super::*;
 use crate::config::{
@@ -975,14 +976,15 @@ async fn test_acme_supervision_stops_server_after_shutdown() {
 }
 
 fn acme_acceptor() -> (AcmeAcceptor, rustls::pki_types::CertificateDer<'static>) {
-    install_rustls_provider();
     let key = rcgen::KeyPair::generate().unwrap();
     let certificate = rcgen::CertificateParams::new(vec!["localhost".to_owned()])
         .unwrap()
         .self_signed(&key)
         .unwrap();
     let server_config = |protocol: &[u8]| {
-        let mut config = rustls::ServerConfig::builder()
+        let mut config = rustls::ServerConfig::builder_with_provider(Arc::new(default_provider()))
+            .with_safe_default_protocol_versions()
+            .unwrap()
             .with_no_client_auth()
             .with_single_cert(
                 vec![certificate.der().clone()],
@@ -1014,7 +1016,9 @@ async fn test_acme_acceptor_routes_the_handshake_by_protocol(
     let (acceptor, certificate) = acme_acceptor();
     let mut roots = rustls::RootCertStore::empty();
     roots.add(certificate).unwrap();
-    let mut client = rustls::ClientConfig::builder()
+    let mut client = rustls::ClientConfig::builder_with_provider(Arc::new(default_provider()))
+        .with_safe_default_protocol_versions()
+        .unwrap()
         .with_root_certificates(roots)
         .with_no_client_auth();
     client.alpn_protocols = vec![protocol.to_vec()];
@@ -1059,7 +1063,9 @@ async fn test_acme_acceptor_times_out_a_silent_client(#[case] sends_hello: bool)
     let (acceptor, _) = acme_acceptor();
     let (server_side, mut client_side) = tokio::io::duplex(16 * 1024);
     if sends_hello {
-        let config = rustls::ClientConfig::builder()
+        let config = rustls::ClientConfig::builder_with_provider(Arc::new(default_provider()))
+            .with_safe_default_protocol_versions()
+            .unwrap()
             .with_root_certificates(rustls::RootCertStore::empty())
             .with_no_client_auth();
         let server_name = rustls::pki_types::ServerName::try_from("localhost").unwrap();

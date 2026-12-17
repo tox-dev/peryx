@@ -138,7 +138,6 @@ async fn test_client_identity_refuses_a_cross_origin_redirect() {
 }
 
 fn tls_fixture(include_ca: bool, include_identity: bool) -> TlsFixture {
-    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let ca_key = KeyPair::generate().unwrap();
     let mut ca_parameters = CertificateParams::new(Vec::<String>::new()).unwrap();
     ca_parameters
@@ -183,8 +182,13 @@ fn tls_fixture(include_ca: bool, include_identity: bool) -> TlsFixture {
     .unwrap();
     let mut client_roots = RootCertStore::empty();
     client_roots.add(ca.der().clone()).unwrap();
-    let verifier = WebPkiClientVerifier::builder(Arc::new(client_roots)).build().unwrap();
-    let server = ServerConfig::builder()
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let verifier = WebPkiClientVerifier::builder_with_provider(Arc::new(client_roots), Arc::clone(&provider))
+        .build()
+        .unwrap();
+    let server = ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
         .with_client_cert_verifier(verifier)
         .with_single_cert(
             vec![server_certificate.der().clone()],
