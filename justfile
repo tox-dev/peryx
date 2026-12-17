@@ -890,8 +890,11 @@ mise-lock: _mise-trusted
 browser-update:
     #!/usr/bin/env bash
     set -euo pipefail
+    puppeteer_range=$(jq -er '
+      .packages["node_modules/@mermaid-js/mermaid-cli"].peerDependencies.puppeteer
+    ' site/package-lock.json)
     PUPPETEER_SKIP_DOWNLOAD=1 npm --prefix site install --save-dev --save-exact \
-      puppeteer@npm:puppeteer-core@latest
+      "puppeteer@npm:puppeteer-core@$puppeteer_range"
     for directory in \
       crates/peryx-web/tests/frontend \
       crates/peryx-ecosystem-pypi/tests/frontend \
