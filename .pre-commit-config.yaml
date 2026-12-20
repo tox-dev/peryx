@@ -40,7 +40,7 @@ repos:
           - mdformat-rustfmt==0.0.3
           - mdformat-zola==1.0.4
           - mdformat-ruff==0.1.3
-          - ruff==0.17.6
+          - ruff==0.17.7
         args: ["--wrap", "120"]
   - repo: https://github.com/python-jsonschema/check-jsonschema
     rev: 5cd68003238a7d47422b94d96a5fa492667cc92c # frozen: 0.40.0
