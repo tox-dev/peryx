@@ -606,28 +606,28 @@ sha256 = "db79ba585768e1b996b43d15b7fcd635b570a44cc811a53089535f31a46facd7"
 
 [[packages]]
 name = "python-sbom-backend"
-version = "0.1.0"
+version = "0.1.1"
 marker = "\"build\" in dependency_groups"
 requires-python = ">=3.9"
 index = "https://pypi.org/simple/"
 
 [packages.sdist]
-name = "python_sbom_backend-0.1.0.tar.gz"
-upload-time = 2026-12-14T23:46:03.424489+00:00
-url = "https://files.pythonhosted.org/packages/8f/43/75dcfa5ad0b78a048fa78708966cc71a7496f856ea4c625b87b6aab776a4/python_sbom_backend-0.1.0.tar.gz"
-size = 4083
+name = "python_sbom_backend-0.1.1.tar.gz"
+upload-time = 2026-12-15T00:19:03.893320+00:00
+url = "https://files.pythonhosted.org/packages/26/6c/794735b6d6026328600ac697b27d9a49ac7b7682f01d1169e5b562d3e863/python_sbom_backend-0.1.1.tar.gz"
+size = 4483
 
 [packages.sdist.hashes]
-sha256 = "b58650e8fb0a74c886238e2118da60fde4019612f0ee59ea89ee9509addc721f"
+sha256 = "d25108fe223a90102d039c10712698ce768edda94432db2d1dbf0f4e140bec49"
 
 [[packages.wheels]]
-name = "python_sbom_backend-0.1.0-py3-none-any.whl"
-upload-time = 2026-12-14T23:46:02.139523+00:00
-url = "https://files.pythonhosted.org/packages/26/72/50a8d7b514298625b39b2c927cb74609289bcf526ed3af6aa7e6db392c57/python_sbom_backend-0.1.0-py3-none-any.whl"
-size = 4764
+name = "python_sbom_backend-0.1.1-py3-none-any.whl"
+upload-time = 2026-12-15T00:19:02.973461+00:00
+url = "https://files.pythonhosted.org/packages/15/17/c55982f2bf0a97e1370277f631cc2fbc333c66ab247ce127e7a60fca0c4c/python_sbom_backend-0.1.1-py3-none-any.whl"
+size = 5170
 
 [packages.wheels.hashes]
-sha256 = "87b9cf025112a49be83e18a4d3358dbfec07de0001000b2268b58055a2badbb7"
+sha256 = "59f65df170b6bf9666db937af682f0815f20ca5df6fd498af92b5bdf62871599"
 
 [[packages]]
 name = "release-creator"
@@ -812,14 +812,14 @@ size = 11280
 sha256 = "04e15df7083642d5b791e51f597cffef8a92d770ecf5160c529b5a7b53b40100"
 
 [tool.nab]
-nab-version = "0.0.32"
-created-at = 2026-12-16T03:30:23.825758+00:00
+nab-version = "0.0.34"
+created-at = 2026-12-22T16:45:27.870016+00:00
 command-line = [
     "nab",
     "lock",
+    "--no-cache",
     "--all-groups",
     "--all-extras",
-    "--no-cache",
     "--upgrade",
 ]
 input-path = "pyproject.toml"
@@ -835,6 +835,6 @@ platforms = [
 
 [tool.nab.validation]
 version = 1
-all-inputs-sha256 = "4e653e141c626916d8732f1f341ee5842544cb01ecbf194117481448ef7a1131"
-selection-inputs-sha256 = "e1f4a63cb67de343971a399b807ca0ea15a6744824506e92a11ee8a7f64bbdc5"
-contents-sha256 = "3baea6aa5d4cf836351f806358ccd87e2f2e5cfb447eaed4557eeabdd443591b"
+all-inputs-sha256 = "269516c153522d86e4d3cdc211eebd198c701fdb73915019d44258d0249e2b2d"
+selection-inputs-sha256 = "eb1ce0ddd33d3cfb3f9d2302f2d66011194fa68a4c3e581414e679fbf50d80d8"
+contents-sha256 = "51ef19fe7b7b6886456c9f9ca203e789181d3c2afcf3cf3afdb9a58aa23ccf5f"
