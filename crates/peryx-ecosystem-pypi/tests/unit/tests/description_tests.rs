@@ -86,11 +86,18 @@ fn test_render_rst_neutralizes_injection(#[case] text: &str) {
 }
 
 #[test]
-fn test_render_rst_failure_falls_back_to_plain_text() {
+fn test_render_rst_preserves_unresolved_substitution_inline() {
     let rendered = render("unresolved |substitution| reference", None);
+    assert_eq!(rendered.html, "<p>unresolved <span>|substitution|</span> reference</p>");
+    assert!(rendered.notice.is_none());
+}
+
+#[test]
+fn test_render_rst_failure_falls_back_to_plain_text() {
+    let rendered = render(".. image:: logo.png\n   :width: <wide>\n", None);
     assert_eq!(
         rendered.html,
-        "<pre class=\"description-plain\">unresolved |substitution| reference</pre>"
+        "<pre class=\"description-plain\">.. image:: logo.png\n   :width: &lt;wide&gt;\n</pre>"
     );
     assert!(rendered.notice.is_some_and(|notice| notice.contains("plain text")));
 }

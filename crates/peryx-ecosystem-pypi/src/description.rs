@@ -53,8 +53,7 @@ pub fn render(text: &str, content_type: Option<&str>) -> RenderedDescription {
     }
 }
 
-/// The renderer panics on document nodes it does not implement, such as substitution references, and
-/// package authors control the source, so a panic here is bad input rather than a bug.
+/// The renderer can panic on unsupported nodes in a package description.
 fn rst_html(text: &str) -> Option<String> {
     let render = || {
         let document = rst_parser::parse(text).ok()?;
