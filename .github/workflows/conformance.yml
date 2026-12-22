@@ -78,7 +78,7 @@ jobs:
           rustflags: -D warnings
           build-warnings: ""
       - name: 🦀 Install just
-        uses: taiki-e/install-action@v2.90.16
+        uses: taiki-e/install-action@v2.91.2
         with:
           tool: just
       - name: 🧪 Run OCI conformance tests
