@@ -92,7 +92,7 @@ getrandom.workspace = true
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.32.0", features = ["signal"] }
 rustix = { workspace = true, features = ["fs", "process"] }
-syslog-tracing = "0.3"
+syslog-tracing = "0.4"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 tracing-journald = "0.3"

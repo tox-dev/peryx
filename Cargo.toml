@@ -65,7 +65,7 @@ csv = "1"
 dashmap = "6.2"
 tempfile = "3.27"
 atomicwrites = "0.4.2"
-testcontainers = { version = "0.28", features = ["http_wait"] }
+testcontainers = { version = "0.29", features = ["http_wait"] }
 mimalloc = "0.1.52"
 redb = "5.0"
 openraft = { version = "0.10.2", default-features = false, features = ["serde", "tokio-rt", "type-alias"] }
