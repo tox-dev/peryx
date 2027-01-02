@@ -24,7 +24,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: 🧰 Install release tools with mise
-        uses: jdx/mise-action@v5.6.0
+        uses: jdx/mise-action@v5.6.2
         with:
           version: 2026.9.14
           install_args: --locked github:knope-dev/knope
@@ -132,7 +132,7 @@ jobs:
           done < <(git diff --cached --raw --no-renames -z)
       - name: 🔑 Create release App token
         id: token
-        uses: actions/create-github-app-token@v3.4.0
+        uses: actions/create-github-app-token@v3.5.0
         with:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
