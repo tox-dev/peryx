@@ -53,7 +53,7 @@ pub fn render(text: &str, content_type: Option<&str>) -> RenderedDescription {
     }
 }
 
-/// The renderer panics on document nodes it does not implement, such as substitution references, and
+/// The renderer panics on document nodes it does not implement, such as unmatched footnote references, and
 /// package authors control the source, so a panic here is bad input rather than a bug.
 fn rst_html(text: &str) -> Option<String> {
     let render = || {

@@ -87,10 +87,10 @@ fn test_render_rst_neutralizes_injection(#[case] text: &str) {
 
 #[test]
 fn test_render_rst_failure_falls_back_to_plain_text() {
-    let rendered = render("unresolved |substitution| reference", None);
+    let rendered = render("unmatched [1]_ footnote", None);
     assert_eq!(
         rendered.html,
-        "<pre class=\"description-plain\">unresolved |substitution| reference</pre>"
+        "<pre class=\"description-plain\">unmatched [1]_ footnote</pre>"
     );
     assert!(rendered.notice.is_some_and(|notice| notice.contains("plain text")));
 }
